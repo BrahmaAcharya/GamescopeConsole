@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,21 +52,45 @@ def _write_file(d: dict) -> None:
 class DbSetting:
     url: str | None
     source: str          # "env" | "file" | "none"
+    schema: str | None = None   # None = the database user's default search path (normally public)
+
+
+SCHEMA_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
+def check_schema(name: str | None) -> str | None:
+    """'' / None -> None (public); else a plain lower-case Postgres name, or ValueError. Plain names only, so the
+    name means the same thing quoted or not and can never smuggle SQL into SET search_path."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    if not SCHEMA_RE.fullmatch(name) or name.startswith("pg_"):
+        raise ValueError(f"schema {name!r}: lower-case letters, digits and _ only, starting with a letter or _ "
+                         "(not pg_...), at most 63 characters")
+    return name
 
 
 def database_setting() -> DbSetting:
+    """CONSOLE_DATABASE_URL + CONSOLE_DB_SCHEMA (the container way), else the data volume's settings file. The
+    schema environment variable wins wherever it is set; the file's schema goes only with the file's URL."""
+    env_schema = os.environ.get("CONSOLE_DB_SCHEMA", "").strip() or None
     url = os.environ.get("CONSOLE_DATABASE_URL")
     if url:
-        return DbSetting(normalize_db_url(url), "env")
-    url = _read_file().get("database_url")
+        return DbSetting(normalize_db_url(url), "env", env_schema)
+    f = _read_file()
+    url = f.get("database_url")
     if url:
-        return DbSetting(normalize_db_url(url), "file")
-    return DbSetting(None, "none")
+        return DbSetting(normalize_db_url(url), "file", env_schema or f.get("database_schema") or None)
+    return DbSetting(None, "none", env_schema)
 
 
-def save_database_url(url: str) -> None:
+def save_database_url(url: str, schema: str | None = None) -> None:
     d = _read_file()
     d["database_url"] = url
+    if schema:
+        d["database_schema"] = schema
+    else:
+        d.pop("database_schema", None)
     _write_file(d)
 
 

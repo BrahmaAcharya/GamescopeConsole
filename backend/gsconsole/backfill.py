@@ -280,6 +280,8 @@ def _marks(s: Session, g: models.Game, folder: Path, mid: str):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--db", default=os.environ.get("CONSOLE_DATABASE_URL"), help="connection string (or CONSOLE_DATABASE_URL)")
+    ap.add_argument("--schema", default=os.environ.get("CONSOLE_DB_SCHEMA", ""),
+                    help="the console's Postgres schema (or CONSOLE_DB_SCHEMA; default public) -- the one the console uses")
     ap.add_argument("--folder", required=True, help="the match folder (D:\\Gamescope\\Cobham-19-Sep)")
     ap.add_argument("--matches", default="", help="comma list (default: every match config found)")
     ap.add_argument("--env-name", default="gamescope", help="the environment the games belong to")
@@ -291,6 +293,11 @@ def main(argv=None) -> int:
         print("give --db or set CONSOLE_DATABASE_URL")
         return 2
     os.environ["CONSOLE_DATABASE_URL"] = a.db
+    try:
+        os.environ["CONSOLE_DB_SCHEMA"] = config.check_schema(a.schema) or ""
+    except ValueError as ex:
+        print(f"--schema: {ex}")
+        return 2
     folder = Path(a.folder)
     if not folder.is_dir():
         print(f"{folder} is not a folder")
@@ -303,7 +310,7 @@ def main(argv=None) -> int:
             return 2
         fixtures.setdefault(m.group(1), {})[m.group(2)] = m.group(3).lower()
     db.reset()
-    print("database:", config.redact_db_url(config.normalize_db_url(a.db)), "->", db.migrate())
+    print("database:", config.redact_db_url(config.normalize_db_url(a.db)), "schema", a.schema or "public", "->", db.migrate())
     configs = find_configs(folder)
     want = [x for x in a.matches.split(",") if x] or sorted(configs, key=lambda k: (k != "smk", k != "smk2", k != "smp", k))
     with db.session() as s:

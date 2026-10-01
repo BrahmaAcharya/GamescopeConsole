@@ -1,6 +1,8 @@
 """First launch: the database, then the AWS environment, then sign-in."""
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -14,6 +16,8 @@ router = APIRouter(prefix="/api/setup", tags=["setup"])
 def _db_state() -> dict:
     s = config.database_setting()
     out = {"configured": bool(s.url), "source": s.source, "url": config.redact_db_url(s.url), "ok": False,
+           "schema": s.schema or "public", "schema_from": "CONSOLE_DB_SCHEMA" if os.environ.get("CONSOLE_DB_SCHEMA", "").strip()
+           else s.source if s.schema else None,
            "error": None, "revision": None, "migrated": False, "environments": 0}
     if not s.url:
         return out
@@ -35,7 +39,6 @@ def _db_state() -> dict:
 @router.get("")
 def status(request: Request):
     d = _db_state()
-    import os
     return {"version": config.VERSION, "database": d, "head": db.head_revision(),
             "signed_in": bool(STORE.get(request.cookies.get(COOKIE))),
             "cv_repo": str(config.cv_repo() or ""), "cv_ok": cv.available(),
@@ -44,6 +47,7 @@ def status(request: Request):
 
 class DbIn(BaseModel):
     url: str
+    schema_name: str | None = None      # "schema" shadows a pydantic BaseModel attribute
 
 
 @router.post("/database")
@@ -56,16 +60,22 @@ def save_database(body: DbIn, request: Request):
     url = body.url.strip()
     if not url:
         raise HTTPException(400, "enter a connection string")
-    err = db.test_url(url)
+    try:
+        schema = config.check_schema(body.schema_name)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex)) from None
+    effective = os.environ.get("CONSOLE_DB_SCHEMA", "").strip() or schema    # the variable wins, as at runtime
+    err = db.test_url(url, effective)
     if err:
         raise HTTPException(400, f"could not connect: {err}")
-    config.save_database_url(url)
+    config.save_database_url(url, schema)
     db.reset()
     head = db.migrate()
     with db.session() as s:
         s.add(models.AuditLog(actor=None, action="setup.database",
-                              details={"url": config.redact_db_url(config.normalize_db_url(url)), "revision": head}))
-    return {"ok": True, "revision": head}
+                              details={"url": config.redact_db_url(config.normalize_db_url(url)),
+                                       "schema": effective or "public", "revision": head}))
+    return {"ok": True, "revision": head, "schema": effective or "public"}
 
 
 @router.post("/migrate")

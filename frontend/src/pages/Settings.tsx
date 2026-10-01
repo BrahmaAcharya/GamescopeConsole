@@ -28,7 +28,8 @@ export default function SettingsPage() {
               <dl className="kv small">
                 <dt>Connection</dt><dd className="mono">{setup.data?.database?.url}</dd>
                 <dt>From</dt><dd>{setup.data?.database?.source === "env" ? "CONSOLE_DATABASE_URL" : "the console's data volume"}</dd>
-                <dt>Schema</dt><dd>{setup.data?.database?.revision} {setup.data?.database?.migrated ? "(current)" : "(behind)"}</dd>
+                <dt>Schema</dt><dd className="mono">{setup.data?.database?.schema}{setup.data?.database?.schema_from === "CONSOLE_DB_SCHEMA" ? " (CONSOLE_DB_SCHEMA)" : ""}</dd>
+                <dt>Tables</dt><dd>{setup.data?.database?.revision} {setup.data?.database?.migrated ? "(current)" : "(behind)"}</dd>
               </dl>
               <p className="muted small">Short-term: a connection string. Next: IAM sign-in to the database, so no database password exists anywhere.</p>
             </Card>

@@ -15,8 +15,22 @@ https://claude.ai/artifact/MwP5cYWX6sm6sUZG416iXk
 
 ```powershell
 $env:CONSOLE_DATABASE_URL = "postgresql://<user>:<password>@<rds-host>:5432/<db>"   # or leave unset: the first screen asks
+$env:CONSOLE_DB_SCHEMA = "gamescope"                                               # optional; unset = public
 docker compose up -d --build
 ```
+
+**A schema of its own.** `CONSOLE_DB_SCHEMA` (or the Schema field on the first screen) puts every console table,
+Alembic's version table included, in that schema; every connection sets `search_path` to it alone, so `public` is
+never touched. Lower-case letters, digits and `_`. The console creates the schema on first launch when its database
+user may (CREATE on the database); otherwise the database owner runs this once:
+
+```sql
+CREATE SCHEMA gamescope AUTHORIZATION <console user>;
+-- or, when someone else owns it:  GRANT USAGE, CREATE ON SCHEMA gamescope TO <console user>;
+```
+
+The first screen checks those rights before writing anything and names the missing one. A different schema is a
+different (empty) console, so the backfill takes the same `--schema` (or reads `CONSOLE_DB_SCHEMA`).
 
 Open http://localhost:8080. The compose file mounts the CV checkout read-only at `/cv` (the console pushes that
 exact code to the fleet), the pulled windows at `/pulls` (the review queue reads them), a data volume, and -- only
@@ -26,7 +40,7 @@ while sign-in is the AWS-profile bridge -- `~/.aws` read-only. `docker compose d
 **On this machine without Docker (development).**
 
 ```powershell
-.venv\Scripts\python.exe scripts\dev_server.py --db "postgresql://..."          # http://127.0.0.1:8080
+.venv\Scripts\python.exe scripts\dev_server.py --db "postgresql://..." [--schema gamescope]   # http://127.0.0.1:8080
 cd frontend; npm run dev                                                        # http://localhost:5173 (hot reload, proxies /api)
 ```
 
@@ -56,7 +70,7 @@ cd frontend; npm run dev                                                        
 Offline (reads the match folder only; no AWS, no network):
 
 ```powershell
-.venv\Scripts\python.exe scripts\backfill_processed.py --db "postgresql://..." --folder D:\Gamescope\Cobham-19-Sep `
+.venv\Scripts\python.exe scripts\backfill_processed.py --db "postgresql://..." --schema gamescope --folder D:\Gamescope\Cobham-19-Sep `
     --fixture c19:h1=e31cd761-ba8f-4bff-a750-f5ea8cb36ba2 --fixture c19:h2=bf5ea58c-b6bb-46e3-8098-1635433daabe
 ```
 

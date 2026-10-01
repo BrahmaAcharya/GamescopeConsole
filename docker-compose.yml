@@ -13,6 +13,7 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       CONSOLE_DATABASE_URL: ${CONSOLE_DATABASE_URL:-}
+      CONSOLE_DB_SCHEMA: ${CONSOLE_DB_SCHEMA:-}
       AWS_PROFILE: ${AWS_PROFILE:-}
     volumes:
       - ${CV_REPO:-D:/Gamescope/CV}:/cv:ro

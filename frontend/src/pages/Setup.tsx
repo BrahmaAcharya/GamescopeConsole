@@ -12,6 +12,7 @@ export default function SetupPage() {
   const qc = useQueryClient();
   const nav = useNavigate();
   const [url, setUrl] = useState("");
+  const [schema, setSchema] = useState("");
   const [env, setEnv] = useState<any>(ENV_DEFAULTS);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
@@ -22,7 +23,7 @@ export default function SetupPage() {
 
   async function saveDb() {
     setBusy(true); setErr(null);
-    try { await post("/api/setup/database", { url }); await qc.invalidateQueries({ queryKey: ["setup"] }); }
+    try { await post("/api/setup/database", { url, schema_name: schema.trim() || null }); await qc.invalidateQueries({ queryKey: ["setup"] }); }
     catch (e) { setErr(e); } finally { setBusy(false); }
   }
   async function saveEnv() {
@@ -63,6 +64,13 @@ export default function SetupPage() {
                 <Field label="Connection string" help="postgresql://user:password@host:5432/database -- kept on the console's data volume, readable by its owner only. Short-term: IAM sign-in to the database replaces it.">
                   <input className="input mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="postgresql://gamescope:…@….rds.amazonaws.com:5432/gamescope" autoFocus />
                 </Field>
+                {s?.database?.schema_from === "CONSOLE_DB_SCHEMA" ? (
+                  <div className="note small">Schema <code>{s.database.schema}</code> comes from <code>CONSOLE_DB_SCHEMA</code>.</div>
+                ) : (
+                  <Field label="Schema (optional)" help="Leave empty for public. Created on connect if missing and this user may; else the database owner runs CREATE SCHEMA <name> AUTHORIZATION <console user> once.">
+                    <input className="input mono" value={schema} onChange={(e) => setSchema(e.target.value)} placeholder="public" />
+                  </Field>
+                )}
                 {s?.database?.configured && s?.database?.error && <div className="note warn small">The saved connection fails: {s.database.error}</div>}
                 <ErrorNote error={err} />
                 <div className="row"><button className="btn" disabled={!url || busy} onClick={saveDb}>{busy ? "Connecting…" : "Connect and create the tables"}</button></div>

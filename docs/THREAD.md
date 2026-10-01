@@ -31,6 +31,19 @@ recommendation accepted, the club app stays on http until its team moves it).
   18 windows, 92 units, 584 step runs, 34 marks; the monitor reports 133.3 min and 50.1 unit-hours (the run's
   measured 2 h 13 m); the scheduler replays c19 within the real run's range.
 
+## 1 Oct, later: a schema of its own
+
+User question: a separate schema, not public. `CONSOLE_DB_SCHEMA` (or the first screen's Schema field; the
+variable wins) -> every connection `SET SESSION search_path TO "<schema>"` (SQLAlchemy's on-connect recipe, before
+the dialect reads current_schema; a plain SET also survives poolers that drop startup options), the schema created
+on the first migration when the user may, else a refusal naming the DBA's one line; the first screen checks
+USAGE / CREATE before writing; migrate refuses if current_schema() is not the schema. Backfill + dev_server take
+`--schema`; compose passes the variable; Settings shows the schema (the old "Schema" row, which was the Alembic
+revision, is now "Tables"). Verified on the embedded Postgres: tests 25 (+4: names, precedence, the tables in the
+schema with public empty, a limited user refused then migrating into a DBA-made schema); the c19 backfill into
+schema `gamescope` = 18 tables there, 0 in public, 4 games / 109 units / 686 step runs / 34 marks, the monitor
+08:18:20 -> 10:31:41 (133.3 min) as before.
+
 ## Not yet done / to verify on AWS (the user runs it)
 
 1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.

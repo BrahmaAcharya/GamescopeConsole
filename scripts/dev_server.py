@@ -1,8 +1,8 @@
 """Run the console on this machine without a container (development).
 
-    .venv\\Scripts\\python.exe scripts\\dev_server.py [--db <url>] [--port 8080] [--dev-signin] [--no-sync]
+    .venv\\Scripts\\python.exe scripts\\dev_server.py [--db <url>] [--schema <name>] [--port 8080] [--dev-signin] [--no-sync]
 
---db defaults to CONSOLE_DATABASE_URL (or the first-launch screen asks). --dev-signin enables a sign-in with no AWS
+--db defaults to CONSOLE_DATABASE_URL (or the first-launch screen asks); --schema to CONSOLE_DB_SCHEMA (empty = public). --dev-signin enables a sign-in with no AWS
 credentials to look at the screens (never on a deployed console). The built front end (frontend/dist) is served
 when present; for front-end work run `npm run dev` in frontend/ as well (it proxies /api here).
 """
@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default="")
+    ap.add_argument("--schema", default="", help="the Postgres schema for the console's tables (default public)")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--data-dir", default="")
@@ -26,6 +27,8 @@ def main():
     a = ap.parse_args()
     if a.db:
         os.environ["CONSOLE_DATABASE_URL"] = a.db
+    if a.schema:
+        os.environ["CONSOLE_DB_SCHEMA"] = a.schema
     if a.data_dir:
         os.environ["CONSOLE_DATA_DIR"] = a.data_dir
     if a.dev_signin:

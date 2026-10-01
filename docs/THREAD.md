@@ -25,8 +25,9 @@ recommendation accepted, the club app stays on http until its team moves it).
 - **CV side** (opt-in, tests pinned): re-runs in match_worker + match_deliver; match_ingest `sample` + `copy`;
   drive_fetch `root_path` (S3 sources); ingest_box.sh copy / sample modes, Secrets Manager credentials, client roles,
   S3 listing, live log every 30 s; deliver_box.sh live log.
-- **Verified**: console tests 22 (moto for AWS: fleet, sources + secrets, environment check + fixes, the re-run flow);
-  CV tests 26 new + existing worker / ingest suites; the c19 backfill on SQLite and on a real (embedded) Postgres:
+- **Verified**: console tests 21 (moto for AWS: fleet, sources + secrets, environment check + fixes, the re-run flow);
+  CV: 10 new pins (re-runs 5, sample / copy / S3 path 5), the full CV suite 2,012 passed + the 2 pre-existing
+  test_preflight failures + 1 skipped; the c19 backfill on SQLite and on a real (embedded) Postgres:
   18 windows, 92 units, 584 step runs, 34 marks; the monitor reports 133.3 min and 50.1 unit-hours (the run's
   measured 2 h 13 m); the scheduler replays c19 within the real run's range.
 

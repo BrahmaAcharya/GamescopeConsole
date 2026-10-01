@@ -25,6 +25,7 @@ export default function Calibration({ game }: { game: any }) {
   const [reuse, setReuse] = useState("");
   const [folder, setFolder] = useState("D:\\Gamescope\\calibration\\" + game.slug);
   const [dl, setDl] = useState<any>(null);
+  const [dims, setDims] = useState<{ length: string; width: string }>({ length: "", width: "" });
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<any>(null);
@@ -89,8 +90,12 @@ export default function Calibration({ game }: { game: any }) {
           {["sample_ready", "uploaded", "ready"].includes(state) && !cal?.sample?.imported ? (
             <>
               <Field label="Folder on your machine" help="Where the sample goes; rig.json is written for this path"><input className="input mono" value={folder} onChange={(e) => setFolder(e.target.value)} /></Field>
+              <div className="form">
+                <Field label="Pitch length (m)" help="Measured, goal line to goal line"><input className="input" type="number" min={40} max={130} step={0.1} value={dims.length} onChange={(e) => setDims({ ...dims, length: e.target.value })} /></Field>
+                <Field label="Pitch width (m)" help="Touchline to touchline"><input className="input" type="number" min={25} max={100} step={0.1} value={dims.width} onChange={(e) => setDims({ ...dims, width: e.target.value })} /></Field>
+              </div>
               <div className="row">
-                <a className="btn ghost" href={`/api/games/${game.slug}/calibration/setup.zip?folder=${encodeURIComponent(folder)}`}>Download setup.zip</a>
+                <a className="btn ghost" href={`/api/games/${game.slug}/calibration/setup.zip?folder=${encodeURIComponent(folder)}${dims.length && dims.width ? `&length=${dims.length}&width=${dims.width}` : ""}`}>Download setup.zip</a>
                 <button className="btn ghost" onClick={links} disabled={busy === "dl"}>{busy === "dl" ? "…" : "Get the video links"}</button>
               </div>
               {dl && (

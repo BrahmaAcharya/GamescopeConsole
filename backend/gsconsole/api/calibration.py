@@ -128,7 +128,8 @@ def download(slug: str, cs=Depends(require_session), s: Session = Depends(get_db
 
 
 @router.get("/api/games/{slug}/calibration/setup.zip")
-def setup_zip(slug: str, folder: str = r"D:\Gamescope\calibration", cs=Depends(require_session), s: Session = Depends(get_db)):
+def setup_zip(slug: str, folder: str = r"D:\Gamescope\calibration", length: float | None = None, width: float | None = None,
+              cs=Depends(require_session), s: Session = Depends(get_db)):
     g = game_by_slug(s, slug)
     env = environment_for(s, g.environment_id)
     cal = _active(s, g)
@@ -137,7 +138,11 @@ def setup_zip(slug: str, folder: str = r"D:\Gamescope\calibration", cs=Depends(r
     clip = cal.sample["clip"]
     store = cv.hub_store(env, cs.aws(env.region))
     cut = store.get_bytes(f"{g.slug}/sample/sync_cut_{clip}.json")
-    dims = store.get_bytes(f"{g.slug}/sample/pitch_dims.json")
+    dims = None
+    if length and width:
+        if not (40 <= length <= 130 and 25 <= width <= 100):
+            raise HTTPException(400, "pitch length 40-130 m and width 25-100 m")
+        dims = json.dumps({"length": length, "width": width, "_note": f"measured pitch for {g.slug} (console)"}).encode()
     buf = io.BytesIO()
     cams = sorted(cal.sample["start"])
     rig = calsvc.rig_template(g.slug, cams, cal.sample["reference"], folder, json.loads(dims) if dims else None)

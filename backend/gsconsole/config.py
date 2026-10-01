@@ -13,6 +13,7 @@ import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 VERSION = "0.1.0"
 
@@ -95,12 +96,24 @@ def save_database_url(url: str, schema: str | None = None) -> None:
 
 
 def normalize_db_url(url: str) -> str:
-    """postgres:// and postgresql:// -> the psycopg 3 driver; anything else (sqlite for tests) untouched."""
+    """postgres:// and postgresql:// -> the psycopg 3 driver; anything else (sqlite for tests) untouched.
+
+    A password pasted raw is percent-encoded: generated RDS passwords carry '@', and a URL ends the password at its
+    FIRST '@' -- the rest of the password became the host (1 Oct, the first container start). The host is whatever
+    follows the LAST '@'. Idempotent: an encoded password holds no raw '@' or stray '%'."""
     url = url.strip()
-    for pre in ("postgres://", "postgresql://"):
+    for pre in ("postgres://", "postgresql://", "postgresql+psycopg://"):
         if url.startswith(pre):
-            return "postgresql+psycopg://" + url[len(pre):]
+            return "postgresql+psycopg://" + _encode_password(url[len(pre):])
     return url
+
+
+def _encode_password(rest: str) -> str:
+    cred, sep, host = rest.rpartition("@")
+    user, colon, pw = cred.partition(":")
+    if sep and colon and ("@" in pw or re.search(r"%(?![0-9A-Fa-f]{2})", pw)):
+        pw = quote(pw, safe="")
+    return f"{user}{colon}{pw}{sep}{host}" if sep else rest
 
 
 def redact_db_url(url: str | None) -> str | None:

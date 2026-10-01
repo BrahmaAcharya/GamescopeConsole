@@ -21,6 +21,21 @@ def test_schema_names():
             config.check_schema(bad)
 
 
+def test_raw_password_with_at_sign():
+    """An RDS password pasted raw: the host is what follows the LAST '@' (1 Oct: 'xx@123' made '123@<host>' a host)."""
+    from sqlalchemy.engine import make_url
+    for raw, pw in (("postgresql://gs:Secr@t@123@db.example.com:5432/gsdb", "Secr@t@123"),
+                    ("postgres://gs:50%off@x@db.example.com:5432/gsdb", "50%off@x"),
+                    ("postgresql://gs:pa:ss/w?rd#1@db.example.com:5432/gsdb", "pa:ss/w?rd#1"),
+                    ("postgresql://gs:Secr%40t@db.example.com:5432/gsdb", "Secr@t")):        # already encoded: kept
+        n = config.normalize_db_url(raw)
+        u = make_url(n)
+        assert (u.host, u.port, u.database, u.username, u.password) == ("db.example.com", 5432, "gsdb", "gs", pw), raw
+        assert config.normalize_db_url(n) == n                                              # idempotent
+        assert config.redact_db_url(n) == "postgresql+psycopg://gs:****@db.example.com:5432/gsdb"
+    assert config.normalize_db_url("sqlite:///x.db") == "sqlite:///x.db"
+
+
 def test_schema_setting_precedence(monkeypatch, tmp_path):
     monkeypatch.setenv("CONSOLE_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("CONSOLE_DATABASE_URL", raising=False)
@@ -106,6 +121,7 @@ def test_postgres_schema_permissions(pg, monkeypatch, tmp_path):
     admin = pg.rsplit("/", 1)[0] + "/gs_perm_test"
     _admin(admin, "REVOKE CREATE ON SCHEMA public FROM PUBLIC")
     assert db.test_url(limited) is None                                  # connects
+    assert db.test_url(f"postgresql://gs_limited:Secr@t@123@{host}/gs_perm_test") is None   # raw '@' password parses
     err = db.test_url(limited, "gs_console")
     assert err and "may not create it" in err and "CREATE SCHEMA gs_console AUTHORIZATION" in err
     _admin(admin, "CREATE SCHEMA gs_console")                            # exists, but no grants

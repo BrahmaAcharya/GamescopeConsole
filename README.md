@@ -1,0 +1,104 @@
+# Gamescope Console
+
+The operator's app for the match pipeline: create a game, connect its footage (Google Drive or S3), set the phase
+marks, copy the originals, calibrate on a sample, plan and cut, start the fleet, watch every step with time left,
+review the names, ship to the club's app, and re-run any game from any step. It drives the CV pipeline
+(`D:\Gamescope\CV`) and the AWS fleet that already exist; it records every game, run, step, mark, delivery and
+action in PostgreSQL.
+
+Design (signed off 1 Oct 2026): https://claude.ai/artifact/HgQQeHYcU59NSBDZD98m3C · look and feel:
+https://claude.ai/artifact/MwP5cYWX6sm6sUZG416iXk
+
+## Run it
+
+**Container (the intended way).** Docker Desktop running, then from this folder:
+
+```powershell
+$env:CONSOLE_DATABASE_URL = "postgresql://<user>:<password>@<rds-host>:5432/<db>"   # or leave unset: the first screen asks
+docker compose up -d --build
+```
+
+Open http://localhost:8080. The compose file mounts the CV checkout read-only at `/cv` (the console pushes that
+exact code to the fleet), the pulled windows at `/pulls` (the review queue reads them), a data volume, and -- only
+while sign-in is the AWS-profile bridge -- `~/.aws` read-only. `docker compose down` stops it; nothing is lost
+(state is in the database and S3).
+
+**On this machine without Docker (development).**
+
+```powershell
+.venv\Scripts\python.exe scripts\dev_server.py --db "postgresql://..."          # http://127.0.0.1:8080
+cd frontend; npm run dev                                                        # http://localhost:5173 (hot reload, proxies /api)
+```
+
+## First launch
+
+1. **Database.** Paste the connection string; the console tests it and creates its tables (Alembic migrations).
+   Short-term the string sits on the data volume (owner-only) or in `CONSOLE_DATABASE_URL`; next is IAM sign-in to
+   RDS, after which no database password exists anywhere.
+2. **Environment.** Name, region, how you sign in, and the fleet (paste `worker_aws.json` + `image.json` from the
+   match folder to fill it in). Then **Settings → Check the environment**: every piece of the fleet is checked, and
+   two fixes are one click (the ingest role reading console secrets; Session Manager instead of SSH keys).
+3. **Sign in.** IAM Identity Center (password + MFA every session, credentials in memory only) -- or, until
+   Identity Center is switched on, an AWS profile (the banner says so on every screen).
+
+### Switching on IAM Identity Center (once, in the AWS console)
+
+1. AWS Organizations → create an organization (free; the gamescope account becomes its management account).
+2. IAM Identity Center → enable → create your user, turn on MFA.
+3. Permission sets: **GamescopeOperator** (S3 hub, SQS, Auto Scaling, EC2 run of ingest/delivery boxes with the
+   ingest role, Secrets Manager create/put on `gamescope/*`, SSM put of `/gamescope/app-login`, read-only IAM/EC2/
+   Service Quotas/Pricing) and **GamescopeAdmin** (AdministratorAccess) -- assign both to your user on the account.
+4. In the console: Settings → sign-in method Identity Center, the start URL, region, account and permission set.
+5. Delete the old `gamescope` access keys and the `gamescope-gpu` key pair.
+
+## Load the games processed before the console
+
+Offline (reads the match folder only; no AWS, no network):
+
+```powershell
+.venv\Scripts\python.exe scripts\backfill_processed.py --db "postgresql://..." --folder D:\Gamescope\Cobham-19-Sep `
+    --fixture c19:h1=e31cd761-ba8f-4bff-a750-f5ea8cb36ba2 --fixture c19:h2=bf5ea58c-b6bb-46e3-8098-1635433daabe
+```
+
+It loads c19, the sample (smp) and the smokes: plans, windows, 90+ units with every step's timing from their logs,
+the join numbers, the cached datasets, and the review marks file. Re-running replaces the imported rows only. With
+`--receipts <folder>` holding `receipts_<fixture>.json` (fetched from the hub) each upload is marked confirmed.
+
+## The pipeline side
+
+The console needs these in the CV checkout (all opt-in; every existing command is unchanged):
+
+| What | Where |
+|---|---|
+| Re-runs (`rerun` message field, `<uid>@r<id>` units, `RERUN_SUPPORTED`) | `pipeline/match_worker.py`, `match_deliver.py data --rerun` |
+| Calibration sample + copy of the originals | `match_ingest.py sample` / `copy`, `pipeline/match_ingest.py` |
+| S3 footage sources (`root_path`) | `pipeline/drive_fetch.py` |
+| Box modes, Secrets Manager credentials, client roles, live log every 30 s | `cloud/match/ingest_box.sh`, `deliver_box.sh` |
+
+## Layout
+
+```
+backend/gsconsole/       FastAPI service: config, db + models + migrations, auth (SSO / profile), api/*, services/*
+  services/sync.py       S3 status files -> unit + step rows (live poll and the backfill share it)
+  services/fleet.py      fleet.ps1's up / scale / down / ingest / deliver in boto3, the code push, prices, capacity
+  eta.py                 the queue simulation behind every "time left"
+  catalog.py             every step in words
+frontend/src/            React + TypeScript (Vite): pages/, pages/game/<tab>.tsx, components/
+scripts/                 backfill_processed.py, dev_server.py
+```
+
+## Tests
+
+```powershell
+cd backend; ..\.venv\Scripts\python.exe -m pytest -q          # moto for AWS, SQLite; the c19 tests need the match folder
+cd frontend; npx tsc -p tsconfig.json --noEmit; npm run build
+```
+
+## Security
+
+- Every session signs in; credentials live in the process's memory and end with the session (or the container).
+- Secrets go to AWS Secrets Manager write-only: the console creates or replaces them and never reads one back; the
+  ingest role is the only reader. The audit log redacts anything that looks like a secret.
+- Every write needs the console header (`X-Console: 1`) and the HttpOnly, SameSite=Strict session cookie.
+- Every action -- yours, the backfill's, the auto top-up's -- is a row in `audit_log`.
+- The club app's API is plain `http://` today; uploads run from inside AWS until it moves to HTTPS.

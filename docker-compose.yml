@@ -1,0 +1,38 @@
+# docker compose up -d        -> http://localhost:8080 (the console)
+# docker compose --profile localdb up -d   -> also a local Postgres for development (RDS is the real database)
+#
+# Mounts: the CV pipeline checkout (read-only; the console drives that exact code and pushes it to the fleet),
+# the data volume (the database address if not given as CONSOLE_DATABASE_URL, the crop cache), the pulled
+# windows (the review queue reads them), and -- ONLY while sign-in is still the AWS-profile bridge -- ~/.aws
+# read-only. Remove that last mount once Identity Center is on.
+services:
+  console:
+    build: .
+    image: gamescope-console:latest
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      CONSOLE_DATABASE_URL: ${CONSOLE_DATABASE_URL:-}
+      AWS_PROFILE: ${AWS_PROFILE:-}
+    volumes:
+      - ${CV_REPO:-D:/Gamescope/CV}:/cv:ro
+      - console-data:/data
+      - ${PULLS_ROOT:-D:/Gamescope/Cobham-19-Sep/cloud}:/pulls:ro
+      - ${AWS_DIR:-~/.aws}:/home/console/.aws:ro
+    restart: unless-stopped
+
+  postgres:
+    profiles: ["localdb"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gamescope
+      POSTGRES_PASSWORD: ${LOCALDB_PASSWORD:-change-me}
+      POSTGRES_DB: gamescope
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+
+volumes:
+  console-data:
+  pg-data:

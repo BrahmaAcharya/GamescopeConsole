@@ -1,0 +1,397 @@
+"""The console's tables -- state only. Footage, worlds and zips live in S3; rows keep their keys.
+
+Rules: no secret is ever stored (a secret appears as its ARN / name only); every row records who and when;
+nothing is deleted -- a replaced row is kept as history (superseded_* / archived flags).
+"""
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any
+
+from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, TypeDecorator, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+JSONT = JSON().with_variant(JSONB(), "postgresql")
+
+
+def now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+class UTCDateTime(TypeDecorator):
+    """Timezone-aware UTC in and out (SQLite hands back naive values; Postgres aware ones)."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            value = value.replace(tzinfo=dt.timezone.utc)
+        return value
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            value = value.replace(tzinfo=dt.timezone.utc)
+        return value
+
+
+def TS(**kw):
+    return mapped_column(UTCDateTime(), **kw)
+
+
+# ── setup ──────────────────────────────────────────────────────────────────────────────────────
+
+class Environment(Base):
+    """One AWS account + region the fleet runs in. Mirrors what fleet.ps1 init creates."""
+    __tablename__ = "environment"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    account_id: Mapped[str | None] = mapped_column(String(20))
+    region: Mapped[str] = mapped_column(String(32), default="us-east-1")
+    bucket: Mapped[str | None] = mapped_column(String(128))
+    store_prefix: Mapped[str] = mapped_column(String(64), default="matches")
+    queue_camera: Mapped[str | None] = mapped_column(String(300))
+    queue_fuse: Mapped[str | None] = mapped_column(String(300))
+    queue_dlq: Mapped[str | None] = mapped_column(String(300))
+    asg_name: Mapped[str] = mapped_column(String(80), default="gamescope-fleet")
+    launch_template: Mapped[str] = mapped_column(String(80), default="gamescope-worker")
+    worker_role: Mapped[str] = mapped_column(String(80), default="gamescope-worker")
+    ingest_role: Mapped[str] = mapped_column(String(80), default="gamescope-ingest")
+    security_group: Mapped[str | None] = mapped_column(String(64))          # id or name
+    key_name: Mapped[str | None] = mapped_column(String(80))                # legacy SSH key pair; blank = none
+    image_id: Mapped[str | None] = mapped_column(String(32))
+    image_name: Mapped[str | None] = mapped_column(String(128))
+    worker_types: Mapped[list] = mapped_column(JSONT, default=lambda: ["g6.xlarge", "g5.xlarge", "g6.2xlarge", "g5.2xlarge"])
+    max_boxes: Mapped[int] = mapped_column(Integer, default=48)
+    swap_gb: Mapped[int] = mapped_column(Integer, default=32)
+    auth_mode: Mapped[str] = mapped_column(String(16), default="sso")      # sso | profile
+    aws_profile: Mapped[str | None] = mapped_column(String(64))
+    sso_start_url: Mapped[str | None] = mapped_column(String(300))
+    sso_region: Mapped[str | None] = mapped_column(String(32))
+    sso_account_id: Mapped[str | None] = mapped_column(String(20))
+    sso_role_name: Mapped[str | None] = mapped_column(String(128))
+    secrets_kms_key: Mapped[str | None] = mapped_column(String(300))
+    app_api_base: Mapped[str | None] = mapped_column(String(300))
+    app_ui_base: Mapped[str | None] = mapped_column(String(300))
+    app_club_id: Mapped[str | None] = mapped_column(String(64))
+    app_login_email: Mapped[str | None] = mapped_column(String(200))
+    app_login_secret: Mapped[str | None] = mapped_column(String(300))       # SSM name / secret ARN, never the value
+    auto_topup: Mapped[bool] = mapped_column(Boolean, default=True)
+    pulls_root: Mapped[str | None] = mapped_column(String(400))             # lean window pulls (review, inspect)
+    checks: Mapped[dict | None] = mapped_column(JSONT)                      # last environment check result
+    created_at: Mapped[dt.datetime] = TS(default=now)
+    created_by: Mapped[str | None] = mapped_column(String(300))
+    updated_at: Mapped[dt.datetime] = TS(default=now, onupdate=now)
+
+
+class Operator(Base):
+    __tablename__ = "operator"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    arn: Mapped[str] = mapped_column(String(300), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(16), default="operator")      # operator | admin
+    first_seen: Mapped[dt.datetime] = TS(default=now)
+    last_seen: Mapped[dt.datetime] = TS(default=now)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True)
+    at: Mapped[dt.datetime] = TS(default=now, index=True)
+    actor: Mapped[str | None] = mapped_column(String(300), index=True)
+    action: Mapped[str] = mapped_column(String(120))
+    entity: Mapped[str | None] = mapped_column(String(40))
+    entity_id: Mapped[str | None] = mapped_column(String(80))
+    game_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    details: Mapped[dict | None] = mapped_column(JSONT)
+    outcome: Mapped[str] = mapped_column(String(16), default="ok")
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+# ── game ───────────────────────────────────────────────────────────────────────────────────────
+
+class Game(Base):
+    __tablename__ = "game"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    environment_id: Mapped[int | None] = mapped_column(ForeignKey("environment.id"))
+    slug: Mapped[str] = mapped_column(String(32), unique=True)              # the S3 match id (c19)
+    name: Mapped[str] = mapped_column(String(160))
+    played_on: Mapped[dt.date | None] = mapped_column(Date)
+    venue: Mapped[str | None] = mapped_column(String(160))
+    home_team: Mapped[str | None] = mapped_column(String(120))
+    away_team: Mapped[str | None] = mapped_column(String(120))
+    stage: Mapped[str] = mapped_column(String(24), default="source")       # current journey stage
+    reference_camera: Mapped[str | None] = mapped_column(String(32))
+    cameras: Mapped[list | None] = mapped_column(JSONT)                    # ["camera_01", ...]
+    done_matches: Mapped[list | None] = mapped_column(JSONT)               # matches this one was cut around (smp)
+    plan: Mapped[dict | None] = mapped_column(JSONT)                       # plan.json snapshot
+    stats: Mapped[dict | None] = mapped_column(JSONT)                      # join / delivery numbers
+    notes: Mapped[str | None] = mapped_column(Text)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    imported: Mapped[bool] = mapped_column(Boolean, default=False)          # backfilled from a past run
+    created_at: Mapped[dt.datetime] = TS(default=now)
+    created_by: Mapped[str | None] = mapped_column(String(300))
+    updated_at: Mapped[dt.datetime] = TS(default=now, onupdate=now)
+
+    environment: Mapped[Environment | None] = relationship()
+
+
+class Source(Base):
+    __tablename__ = "source"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))                           # drive | s3
+    auth: Mapped[str | None] = mapped_column(String(24))                   # service_account | oauth | legacy_ssm | role | keys | same_account
+    drive_root_folder_id: Mapped[str | None] = mapped_column(String(120))
+    drive_remote: Mapped[str] = mapped_column(String(32), default="gdrive")
+    s3_bucket: Mapped[str | None] = mapped_column(String(128))
+    s3_prefix: Mapped[str | None] = mapped_column(String(400))
+    s3_region: Mapped[str | None] = mapped_column(String(32))
+    s3_role_arn: Mapped[str | None] = mapped_column(String(300))
+    s3_external_id: Mapped[str | None] = mapped_column(String(128))
+    secret_ref: Mapped[str | None] = mapped_column(String(400))             # ARN / name only
+    identity: Mapped[str | None] = mapped_column(String(300))               # SA email / role ARN (not secret)
+    cams: Mapped[dict | None] = mapped_column(JSONT)                        # {camera_01: {dir, chapters:[...]}}
+    destination_bucket: Mapped[str | None] = mapped_column(String(128))
+    destination_prefix: Mapped[str | None] = mapped_column(String(400))
+    copy_originals: Mapped[bool] = mapped_column(Boolean, default=True)
+    tested_at: Mapped[dt.datetime | None] = TS()
+    test_result: Mapped[dict | None] = mapped_column(JSONT)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[dt.datetime] = TS(default=now)
+    created_by: Mapped[str | None] = mapped_column(String(300))
+
+
+class SourceFile(Base):
+    __tablename__ = "source_file"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("source.id"), index=True)
+    camera: Mapped[str] = mapped_column(String(32))
+    chapter_index: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(200))
+    remote_id: Mapped[str | None] = mapped_column(String(200))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    frames: Mapped[int | None] = mapped_column(Integer)
+    duration_s: Mapped[float | None] = mapped_column(Float)
+    copy_key: Mapped[str | None] = mapped_column(String(500))
+    copy_checksum: Mapped[str | None] = mapped_column(String(80))
+    copied_at: Mapped[dt.datetime | None] = TS()
+    __table_args__ = (UniqueConstraint("source_id", "camera", "name"),)
+
+
+class PhaseMark(Base):
+    """kick-off / half time / second kick-off / full time in one camera's chapter time. Rows with mark 'ko1' on other
+    cameras are the per-camera kick-offs that give the coarse lock for the calibration sample."""
+    __tablename__ = "phase_mark"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    mark: Mapped[str] = mapped_column(String(8))                            # ko1 | ht | ko2 | ft
+    camera: Mapped[str] = mapped_column(String(32))
+    chapter: Mapped[str] = mapped_column(String(200))
+    time_s: Mapped[float] = mapped_column(Float)
+    superseded: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[dt.datetime] = TS(default=now)
+    created_by: Mapped[str | None] = mapped_column(String(300))
+
+
+class Calibration(Base):
+    __tablename__ = "calibration"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    state: Mapped[str] = mapped_column(String(24), default="new")          # new | sample_running | sample_ready | uploaded | ready
+    sample: Mapped[dict | None] = mapped_column(JSONT)                      # {name, start per camera, frames, keys}
+    reused_from: Mapped[int | None] = mapped_column(Integer)
+    rig_template: Mapped[dict | None] = mapped_column(JSONT)
+    files: Mapped[list | None] = mapped_column(JSONT)                       # [{path, size, sha}]
+    checks: Mapped[list | None] = mapped_column(JSONT)                      # door checklist
+    bundle_key: Mapped[str | None] = mapped_column(String(500))
+    bundle_hash: Mapped[str | None] = mapped_column(String(32))
+    lock: Mapped[dict | None] = mapped_column(JSONT)                        # match.json lock block
+    created_at: Mapped[dt.datetime] = TS(default=now)
+    created_by: Mapped[str | None] = mapped_column(String(300))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+# ── runs ───────────────────────────────────────────────────────────────────────────────────────
+
+class Run(Base):
+    __tablename__ = "run"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))      # ingest | plan | sample | process | data | deliver | rerun
+    match: Mapped[str] = mapped_column(String(32))     # the S3 match id the run's units live under
+    label: Mapped[str | None] = mapped_column(String(200))
+    state: Mapped[str] = mapped_column(String(16), default="planned")     # planned | running | done | failed | cancelled
+    from_step: Mapped[str | None] = mapped_column(String(16))
+    windows: Mapped[list | None] = mapped_column(JSONT)
+    code_key: Mapped[str | None] = mapped_column(String(300))
+    instance_id: Mapped[str | None] = mapped_column(String(32))            # ingest / delivery box
+    params: Mapped[dict | None] = mapped_column(JSONT)
+    estimate: Mapped[dict | None] = mapped_column(JSONT)
+    progress: Mapped[dict | None] = mapped_column(JSONT)                   # parsed stage / log tail for box runs
+    started_at: Mapped[dt.datetime | None] = TS()
+    ended_at: Mapped[dt.datetime | None] = TS()
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = TS(default=now)
+    created_by: Mapped[str | None] = mapped_column(String(300))
+    last_synced: Mapped[dt.datetime | None] = TS()
+
+
+class Window(Base):
+    __tablename__ = "game_window"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    match: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(64))
+    half: Mapped[str] = mapped_column(String(8))
+    idx: Mapped[int] = mapped_column(Integer)
+    ref_start: Mapped[int] = mapped_column(Integer)
+    frames: Mapped[int] = mapped_column(Integer)
+    cams: Mapped[list | None] = mapped_column(JSONT)
+    __table_args__ = (UniqueConstraint("game_id", "match", "name"),)
+
+
+class Unit(Base):
+    __tablename__ = "unit"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("run.id"), index=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    uid: Mapped[str] = mapped_column(String(200))                          # cam/<w>/<cam> | fuse/<w> | data/<half>
+    kind: Mapped[str] = mapped_column(String(12))                          # camera | fusion | data
+    window: Mapped[str | None] = mapped_column("window_name", String(64))
+    camera: Mapped[str | None] = mapped_column(String(32))
+    state: Mapped[str] = mapped_column(String(16), default="queued")      # waiting | queued | running | interrupted | failed | done
+    attempt: Mapped[int | None] = mapped_column(Integer)
+    instance_id: Mapped[str | None] = mapped_column(String(32))
+    itype: Mapped[str | None] = mapped_column(String(32))
+    market: Mapped[str | None] = mapped_column(String(12))                 # spot | on-demand
+    current_step: Mapped[str | None] = mapped_column(String(16))
+    started_at: Mapped[dt.datetime | None] = TS()
+    ended_at: Mapped[dt.datetime | None] = TS()
+    heartbeat_at: Mapped[dt.datetime | None] = TS()
+    peak_mem_mb: Mapped[int | None] = mapped_column(Integer)
+    total_mem_mb: Mapped[int | None] = mapped_column(Integer)
+    code_key: Mapped[str | None] = mapped_column(String(300))
+    error: Mapped[str | None] = mapped_column(Text)
+    log_tail: Mapped[str | None] = mapped_column(Text)
+    zip_key: Mapped[str | None] = mapped_column(String(500))
+    last_synced: Mapped[dt.datetime | None] = TS()
+    __table_args__ = (UniqueConstraint("run_id", "uid"),)
+
+
+class StepRun(Base):
+    __tablename__ = "step_run"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    unit_id: Mapped[int] = mapped_column(ForeignKey("unit.id", ondelete="CASCADE"), index=True)
+    step: Mapped[str] = mapped_column(String(16))
+    seq: Mapped[int] = mapped_column(Integer, default=1)                   # nth time this step ran in the unit
+    state: Mapped[str] = mapped_column(String(12))                         # running | done | failed
+    started_at: Mapped[dt.datetime | None] = TS()
+    ended_at: Mapped[dt.datetime | None] = TS()
+    duration_s: Mapped[float | None] = mapped_column(Float)
+    itype: Mapped[str | None] = mapped_column(String(32))
+    frames: Mapped[int | None] = mapped_column(Integer)                    # the window's length (time model)
+    __table_args__ = (UniqueConstraint("unit_id", "step", "seq"),)
+
+
+class FleetEvent(Base):
+    __tablename__ = "fleet_event"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    environment_id: Mapped[int] = mapped_column(ForeignKey("environment.id"), index=True)
+    run_id: Mapped[int | None] = mapped_column(Integer)
+    at: Mapped[dt.datetime] = TS(default=now)
+    kind: Mapped[str] = mapped_column(String(16))                          # up | scale | down | topup | observe
+    desired: Mapped[int | None] = mapped_column(Integer)
+    on_demand_base: Mapped[int | None] = mapped_column(Integer)
+    running_spot: Mapped[int | None] = mapped_column(Integer)
+    running_on_demand: Mapped[int | None] = mapped_column(Integer)
+    types: Mapped[list | None] = mapped_column(JSONT)
+    reason: Mapped[str | None] = mapped_column(Text)
+    actor: Mapped[str | None] = mapped_column(String(300))
+
+
+# ── review ─────────────────────────────────────────────────────────────────────────────────────
+
+class ReviewMark(Base):
+    """One answer to one piece of a review card, keyed on the detection it names (window, camera, box, frame)."""
+    __tablename__ = "review_mark"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    match: Mapped[str] = mapped_column(String(32))
+    card: Mapped[str] = mapped_column(String(120))
+    piece: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str | None] = mapped_column(String(24))
+    verdict: Mapped[str] = mapped_column(String(16))                       # number | unreadable | official
+    team: Mapped[str | None] = mapped_column(String(16))
+    number: Mapped[str | None] = mapped_column(String(4))
+    window: Mapped[str | None] = mapped_column("window_name", String(64))
+    camera: Mapped[str | None] = mapped_column(String(32))
+    track_id: Mapped[int | None] = mapped_column(Integer)
+    native_frame: Mapped[int | None] = mapped_column(Integer)
+    half_frame: Mapped[int | None] = mapped_column(Integer)
+    master_frame: Mapped[int | None] = mapped_column(Integer)
+    detection: Mapped[dict | None] = mapped_column(JSONT)
+    applied_run_id: Mapped[int | None] = mapped_column(Integer)
+    superseded: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[dt.datetime] = TS(default=now)
+    created_by: Mapped[str | None] = mapped_column(String(300))
+
+
+# ── delivery ───────────────────────────────────────────────────────────────────────────────────
+
+class Delivery(Base):
+    __tablename__ = "delivery"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    half: Mapped[str] = mapped_column(String(8))
+    fixture_id: Mapped[str | None] = mapped_column(String(64))
+    fixture_title: Mapped[str | None] = mapped_column(String(200))
+    dataset_key: Mapped[str | None] = mapped_column(String(500))
+    dataset_version: Mapped[int | None] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(16), default="ready")       # ready | uploading | done | partial | unconfirmed | failed
+    run_id: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[dt.datetime] = TS(default=now)
+    created_by: Mapped[str | None] = mapped_column(String(300))
+
+
+class DeliveryItem(Base):
+    __tablename__ = "delivery_item"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    delivery_id: Mapped[int] = mapped_column(ForeignKey("delivery.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))                           # video | zip
+    name: Mapped[str] = mapped_column(String(300))
+    s3_key: Mapped[str | None] = mapped_column(String(500))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    state: Mapped[str] = mapped_column(String(16), default="pending")     # pending | confirmed | unconfirmed | failed
+    receipt: Mapped[dict | None] = mapped_column(JSONT)
+    at: Mapped[dt.datetime | None] = TS()
+
+
+class Artifact(Base):
+    __tablename__ = "artifact"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    run_id: Mapped[int | None] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(16))                          # proxy | zip | half | window | plan | sample
+    key: Mapped[str] = mapped_column(String(500))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    meta: Mapped[dict | None] = mapped_column(JSONT)
+    created_at: Mapped[dt.datetime] = TS(default=now)
+    __table_args__ = (UniqueConstraint("game_id", "key"),)
+
+
+def as_dict(row, *, exclude: tuple = ()) -> dict[str, Any]:
+    """A row as JSON-able dict, keyed by the ATTRIBUTE names (Unit.window is the column window_name)."""
+    from sqlalchemy import inspect as sa_inspect
+    out = {}
+    for attr in sa_inspect(row).mapper.column_attrs:
+        name = attr.key
+        if name in exclude:
+            continue
+        v = getattr(row, name)
+        if isinstance(v, (dt.datetime, dt.date)):
+            v = v.isoformat()
+        out[name] = v
+    return out

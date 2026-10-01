@@ -1,0 +1,232 @@
+"""Calibration: cut the sample, hand it to your machine, take the calibrated folder back as a rig bundle."""
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from .. import cv, models
+from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
+from ..services import calibration as calsvc
+from ..services import fleet, journey, matchcfg
+
+router = APIRouter(tags=["calibration"])
+FPS = 30000 / 1001
+
+
+def _active(s: Session, g: models.Game) -> models.Calibration | None:
+    return s.query(models.Calibration).filter_by(game_id=g.id, active=True).order_by(models.Calibration.id.desc()).first()
+
+
+def _view(cal: models.Calibration | None) -> dict | None:
+    return models.as_dict(cal) if cal else None
+
+
+@router.get("/api/games/{slug}/calibration")
+def get_cal(slug: str, _=Depends(require_session), s: Session = Depends(get_db)):
+    g = game_by_slug(s, slug)
+    cal = _active(s, g)
+    others = [{"slug": x.slug, "name": x.name, "venue": x.venue}
+              for x in s.query(models.Game).filter(models.Game.id != g.id, models.Game.archived.is_(False))
+              if _active(s, x) and _active(s, x).state == "ready"]
+    return {"calibration": _view(cal), "clip": calsvc.sample_name(g.slug), "reuse_candidates": others,
+            "history": [models.as_dict(c) for c in s.query(models.Calibration).filter_by(game_id=g.id).order_by(models.Calibration.id.desc())]}
+
+
+class SampleIn(BaseModel):
+    after_kickoff: str = "2:00"          # how far into the first half the sample starts
+    seconds: int = 120
+    reuse_from: str | None = None
+    itype: str = "c6i.4xlarge"
+
+
+@router.post("/api/games/{slug}/calibration/sample")
+def cut_sample(slug: str, body: SampleIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    g = game_by_slug(s, slug)
+    env = environment_for(s, g.environment_id)
+    src = s.query(models.Source).filter_by(game_id=g.id, active=True).order_by(models.Source.id.desc()).first()
+    if not src:
+        raise HTTPException(409, "connect a footage source first")
+    kos = {m.camera: m for m in journey.active_marks(s, g) if m.mark == "ko1"}
+    cams = sorted((src.cams or {}).keys())
+    missing = [c for c in cams if c not in kos]
+    if missing:
+        raise HTTPException(409, "mark the first kick-off on every camera (it gives the sample's coarse clock): missing "
+                                 + ", ".join(missing))
+    try:
+        offset = matchcfg.parse_time(body.after_kickoff)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    if not 30 <= body.seconds <= 600:
+        raise HTTPException(400, "the sample is 30 s to 10 min long")
+    clip = calsvc.sample_name(g.slug)
+    start = {c: [kos[c].chapter, round(kos[c].time_s + offset, 3)] for c in cams}
+    ref = g.reference_camera or (cams[2] if len(cams) > 2 else cams[0])
+    sample = {"clip": clip, "seconds": body.seconds, "frames": int(round(body.seconds * FPS / 30) * 30), "start": start,
+              "reference": ref, "reuse_from": body.reuse_from}
+    mc = {"match": g.slug, "mode": "sample", "sample": sample, "reference": ref,
+          "cams": {c: {"dir": v.get("dir", c), "chapters": v.get("chapters", [])} for c, v in (src.cams or {}).items()},
+          "drive": _source_block(s, g, src), "source_root": "set-by-the-box", "work": "set-by-the-box",
+          "lock": {"pending": "calibration"}, "marks": {"pending": "calibration"}}
+    for c in [x for x in s.query(models.Calibration).filter_by(game_id=g.id, active=True)]:
+        c.active = False
+    cal = models.Calibration(game_id=g.id, state="sample_running", sample=sample, created_by=cs.identity.arn,
+                             reused_from=None)
+    s.add(cal)
+    s.flush()
+    try:
+        r = fleet.launch_box_mode(env, cs.aws(env.region), g.slug, mc, itype=body.itype, vol_gb=200)
+    except Exception as e:         # noqa: BLE001
+        cal.state = "new"
+        fail_audit("calibration.sample", cs, e, entity="game", entity_id=g.id, game_id=g.id)
+        raise HTTPException(400, f"could not start the sample cut: {e}") from e
+    run = models.Run(game_id=g.id, kind="sample", match=g.slug, label="Calibration sample", state="running",
+                     instance_id=r["instance_id"], started_at=models.now(), params={"sample": sample},
+                     code_key=(r.get("code") or {}).get("key"), created_by=cs.identity.arn)
+    s.add(run)
+    audit(s, cs, "calibration.sample", entity="calibration", entity_id=cal.id, game_id=g.id,
+          details={"sample": sample, "instance": r["instance_id"]})
+    return {"calibration": _view(cal), "run": models.as_dict(run)}
+
+
+def _source_block(s: Session, g: models.Game, src: models.Source) -> dict:
+    return matchcfg.source_block(s, g, src)
+
+
+@router.get("/api/games/{slug}/calibration/download")
+def download(slug: str, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """Presigned links to every camera's sample + a PowerShell script that lays the folder out."""
+    g = game_by_slug(s, slug)
+    env = environment_for(s, g.environment_id)
+    cal = _active(s, g)
+    if not cal or cal.state not in ("sample_ready", "uploaded", "ready"):
+        raise HTTPException(409, "the sample is not cut yet")
+    clip = cal.sample["clip"]
+    s3 = cs.aws(env.region).client("s3", region_name=env.region)
+    pre = env.store_prefix.strip("/")
+    urls = {}
+    for cam in sorted(cal.sample["start"]):
+        key = f"{pre}/{g.slug}/sample/{cam}.mp4"
+        urls[cam] = s3.generate_presigned_url("get_object", Params={"Bucket": env.bucket, "Key": key}, ExpiresIn=6 * 3600)
+    lines = ["$ErrorActionPreference = 'Stop'", "$Dest = Read-Host 'Folder for the sample (it is created)'",
+             "New-Item -ItemType Directory -Force $Dest | Out-Null"]
+    for cam, u in urls.items():
+        lines += [f"New-Item -ItemType Directory -Force (Join-Path $Dest '{cam}') | Out-Null",
+                  f"Write-Host 'downloading {cam} ...'",
+                  f"Invoke-WebRequest -Uri '{u}' -OutFile (Join-Path $Dest '{cam}\\{clip}.mp4')"]
+    lines += ["Write-Host 'Now unzip setup.zip into the same folder (rig.json + calib/), then run:'",
+              f"Write-Host ('  python preflight.py --config ' + (Join-Path $Dest 'rig.json') + ' --clip {clip}')"]
+    audit(s, cs, "calibration.download", entity="calibration", entity_id=cal.id, game_id=g.id, details={"cameras": list(urls)})
+    return {"clip": clip, "urls": urls, "expires_hours": 6, "script": "\r\n".join(lines),
+            "setup_zip": f"/api/games/{slug}/calibration/setup.zip"}
+
+
+@router.get("/api/games/{slug}/calibration/setup.zip")
+def setup_zip(slug: str, folder: str = r"D:\Gamescope\calibration", cs=Depends(require_session), s: Session = Depends(get_db)):
+    g = game_by_slug(s, slug)
+    env = environment_for(s, g.environment_id)
+    cal = _active(s, g)
+    if not cal or not cal.sample:
+        raise HTTPException(409, "cut the sample first")
+    clip = cal.sample["clip"]
+    store = cv.hub_store(env, cs.aws(env.region))
+    cut = store.get_bytes(f"{g.slug}/sample/sync_cut_{clip}.json")
+    dims = store.get_bytes(f"{g.slug}/sample/pitch_dims.json")
+    buf = io.BytesIO()
+    cams = sorted(cal.sample["start"])
+    rig = calsvc.rig_template(g.slug, cams, cal.sample["reference"], folder, json.loads(dims) if dims else None)
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("rig.json", json.dumps(rig, indent=2))
+        if cut:
+            z.writestr(f"calib/sync_cut_{clip}.json", cut)
+        if dims:
+            z.writestr("calib/pitch_dims.json", dims)
+        if cal.sample.get("reuse_from"):
+            old = s.query(models.Game).filter_by(slug=cal.sample["reuse_from"]).one_or_none()
+            oc = _active(s, old) if old else None
+            if oc and oc.bundle_key:
+                tar = store.get_bytes(oc.bundle_key.split("/", 1)[1] if oc.bundle_key.startswith(env.store_prefix) else oc.bundle_key)
+                if tar:
+                    import tarfile
+                    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+                        for m in t.getmembers():
+                            n = m.name
+                            if not m.isfile() or not n.startswith("calib/") or "/sync_" in n or "sway_" in n.rsplit("/", 1)[-1]:
+                                continue
+                            z.writestr(n, t.extractfile(m).read())
+    audit(s, cs, "calibration.setup_zip", entity="calibration", entity_id=cal.id, game_id=g.id, details={"folder": folder})
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{clip}_setup.zip"'})
+
+
+@router.post("/api/games/{slug}/calibration/upload")
+async def upload(slug: str, paths: str = Form(...), files: list[UploadFile] = File(...), cs=Depends(require_session),
+                 s: Session = Depends(get_db)):
+    """rig.json + calib/** from the calibrated folder (the page filters the folder to these before sending)."""
+    g = game_by_slug(s, slug)
+    env = environment_for(s, g.environment_id)
+    cal = _active(s, g)
+    if not cal:
+        cal = models.Calibration(game_id=g.id, state="new", created_by=cs.identity.arn,
+                                 sample={"clip": calsvc.sample_name(g.slug), "start": {}})
+        s.add(cal)
+        s.flush()
+    rels = json.loads(paths)
+    if len(rels) != len(files):
+        raise HTTPException(400, "paths and files do not match")
+    folder = calsvc.work_dir(g.slug, cal.id)
+    calsvc.clear(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    kept, total = [], 0
+    for rel, f in zip(rels, files):
+        r = calsvc.safe_rel(rel)
+        data = await f.read()
+        if not r:
+            continue
+        total += len(data)
+        if total > 200 * 2 ** 20:
+            raise HTTPException(413, "calibration uploads stop at 200 MB -- pick only rig.json and calib/")
+        p = folder / r
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        kept.append({"path": r, "size": len(data)})
+    if not (folder / "rig.json").exists():
+        raise HTTPException(400, "rig.json was not in the upload -- pick the sample folder (the one holding rig.json)")
+    try:
+        rig = json.loads((folder / "rig.json").read_text(encoding="utf-8-sig"))
+    except ValueError as e:
+        raise HTTPException(400, f"rig.json is not valid JSON: {e}") from e
+    clip = (cal.sample or {}).get("clip") or calsvc.sample_name(g.slug)
+    cams = sorted((cal.sample or {}).get("start", {}).keys()) or rig.get("cams", [])
+    rig2 = calsvc.reroot(rig, folder / "calib")
+    checks = calsvc.checklist(folder, rig2, cams, clip)
+    cal.files, cal.checks, cal.rig_template = kept, checks, rig
+    cal.state = "uploaded"
+    missing = [c for c in checks if c["state"] == "missing"]
+    out = {"calibration": None, "missing": missing}
+    if not missing:
+        (folder / "rig.json").write_text(json.dumps(rig2, indent=2))
+        tar, digest = fleet.make_bundle(folder)
+        key = f"{g.slug}/rig/rig-{digest}.tar"
+        cv.hub_store(env, cs.aws(env.region)).put_file(tar, key)
+        cal.bundle_key, cal.bundle_hash = f"{env.store_prefix}/{key}", digest
+        chapters = {c: v[0] for c, v in (cal.sample or {}).get("start", {}).items()}
+        sj = cv.hub_store(env, cs.aws(env.region)).get_bytes(f"{g.slug}/sample/sample.json")
+        if sj:
+            used = json.loads(sj).get("cams", {})
+            chapters.update({c: v["chapter"] for c, v in used.items() if v.get("chapter")})
+        cal.lock = calsvc.lock_block(clip, chapters)
+        cal.state = "ready"
+        g.reference_camera = rig.get("ref_cam") or g.reference_camera
+        if g.stage in ("calibration", "copy"):
+            g.stage = "plan"
+    audit(s, cs, "calibration.upload", entity="calibration", entity_id=cal.id, game_id=g.id,
+          details={"files": len(kept), "bytes": total, "missing": [m["key"] for m in missing], "bundle": cal.bundle_key})
+    out["calibration"] = _view(cal)
+    return out

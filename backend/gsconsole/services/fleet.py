@@ -1,0 +1,398 @@
+"""The fleet, console side: a boto3 port of cloud/match/fleet.ps1's up / scale / down / status / ingest / deliver.
+
+Same names, same shapes, same user-data as fleet.ps1 writes -- fleet.ps1 keeps working beside it. Every launch runs
+with the signed-in operator's credentials; nothing here holds a secret.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+from .. import config, cv
+
+INGEST_TYPE, DELIVER_TYPE = "c6i.8xlarge", "c6i.8xlarge"
+TYPE_VCPUS = {"g6.xlarge": 4, "g5.xlarge": 4, "g6.2xlarge": 8, "g5.2xlarge": 8, "g6.4xlarge": 16, "g5.4xlarge": 16,
+              "g4dn.xlarge": 4, "g4dn.2xlarge": 8}
+# Linux on-demand list prices, us-east-1 (USD/h) -- the fallback when the Pricing API is not reachable
+OD_PRICE = {"g6.xlarge": 0.805, "g5.xlarge": 1.006, "g6.2xlarge": 0.978, "g5.2xlarge": 1.212, "g4dn.xlarge": 0.526,
+            "g4dn.2xlarge": 0.752, "c6i.8xlarge": 1.36, "m6i.large": 0.096}
+
+
+# ── code push (fleet.ps1 Push-Code) ─────────────────────────────────────────────────────────────
+
+def code_tar(repo: Path) -> tuple[bytes, str, int]:
+    """git-tracked files + uncommitted changes, never an ignored file -> (tar bytes, key, file count)."""
+    files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=repo,
+                           capture_output=True, text=True, check=True).stdout.splitlines()
+    files = [f for f in files if (repo / f).is_file()]
+    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=repo, capture_output=True, text=True,
+                          check=True).stdout.strip()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for f in sorted(files):
+            t.add(repo / f, arcname=f)
+    data = buf.getvalue()
+    h = hashlib.md5(data).hexdigest()[:8]
+    return data, f"code/code-{head}-{h}.tar", len(files)
+
+
+def push_code(env, sess) -> dict:
+    repo = config.cv_repo()
+    if repo is None:
+        raise RuntimeError("no CV checkout to push")
+    data, key, n = code_tar(repo)
+    s3 = sess.client("s3", region_name=env.region)
+    try:
+        s3.head_object(Bucket=env.bucket, Key=key)
+        uploaded = False
+    except Exception:              # noqa: BLE001
+        s3.put_object(Bucket=env.bucket, Key=key, Body=data)
+        uploaded = True
+    s3.put_object(Bucket=env.bucket, Key="code/CURRENT", Body=key.encode())
+    return {"key": key, "files": n, "mb": round(len(data) / 2 ** 20, 1), "uploaded": uploaded}
+
+
+def current_code(env, sess) -> str | None:
+    try:
+        return sess.client("s3", region_name=env.region).get_object(Bucket=env.bucket, Key="code/CURRENT")["Body"].read().decode().strip()
+    except Exception:              # noqa: BLE001
+        return None
+
+
+def code_fetch_bash(env) -> str:
+    """fleet.ps1 CodeFetchBash, verbatim in behaviour."""
+    b, r = env.bucket, env.region
+    return f"""CODEKEY=$(aws s3 cp --region {r} s3://{b}/code/CURRENT - 2>/dev/null || true)
+if [ -n "$CODEKEY" ]; then
+    aws s3 cp --region {r} --only-show-errors "s3://{b}/$CODEKEY" /tmp/code.tar
+    rm -rf /home/ubuntu/CV-perf.new && mkdir -p /home/ubuntu/CV-perf.new
+    tar -xf /tmp/code.tar -C /home/ubuntu/CV-perf.new
+    cp /home/ubuntu/CV-perf/*.pt /home/ubuntu/CV-perf.new/ 2>/dev/null || true
+    rm -rf /home/ubuntu/CV-perf && mv /home/ubuntu/CV-perf.new /home/ubuntu/CV-perf
+    echo "$CODEKEY" > /home/ubuntu/CV-perf/.code_version
+    chown -R ubuntu:ubuntu /home/ubuntu/CV-perf
+fi
+sudo -u ubuntu -H bash -c 'P=/home/ubuntu/.venv-cv/bin; $P/pip freeze | grep -i -E "^(torch|torchvision|nvidia-|tensorrt)" > /tmp/image.pin; $P/pip install -q -c /tmp/image.pin -r /home/ubuntu/CV-perf/requirements.txt' || echo "requirements top-up failed -- the selftest decides"
+"""
+
+
+# ── the fleet (ASG) ─────────────────────────────────────────────────────────────────────────────
+
+def subnets(env, sess, types: list[str]) -> tuple[str, list[str]]:
+    """Default-VPC subnets in zones that sell every type (fleet.ps1 Subnets, scale-50)."""
+    ec2 = sess.client("ec2", region_name=env.region)
+    vpc = ec2.describe_vpcs(Filters=[{"Name": "is-default", "Values": ["true"]}])["Vpcs"][0]["VpcId"]
+    subs = ec2.describe_subnets(Filters=[{"Name": "vpc-id", "Values": [vpc]}])["Subnets"]
+    offers = ec2.describe_instance_type_offerings(LocationType="availability-zone",
+                                                  Filters=[{"Name": "instance-type", "Values": types}])["InstanceTypeOfferings"]
+    by_zone: dict[str, set] = {}
+    for o in offers:
+        by_zone.setdefault(o["Location"], set()).add(o["InstanceType"])
+    all_, any_, notes = [], [], []
+    for sn in subs:
+        have = by_zone.get(sn["AvailabilityZone"], set())
+        if have:
+            any_.append(sn["SubnetId"])
+        missing = [t for t in types if t not in have]
+        if not missing:
+            all_.append(sn["SubnetId"])
+        else:
+            notes.append(f"zone {sn['AvailabilityZone']} lacks {'/'.join(missing)}")
+    pick = all_ if len(all_) >= 2 else any_
+    if not pick:
+        raise RuntimeError(f"no default-VPC zone offers any of {'/'.join(types)}")
+    return ",".join(pick), notes
+
+
+def asg_state(env, sess) -> dict:
+    asg = sess.client("autoscaling", region_name=env.region)
+    gs = asg.describe_auto_scaling_groups(AutoScalingGroupNames=[env.asg_name])["AutoScalingGroups"]
+    if not gs:
+        return {"exists": False, "desired": 0, "instances": []}
+    g = gs[0]
+    mip = g.get("MixedInstancesPolicy") or {}
+    dist = mip.get("InstancesDistribution", {})
+    ids = [i["InstanceId"] for i in g.get("Instances", [])]
+    markets = {}
+    if ids:
+        ec2 = sess.client("ec2", region_name=env.region)
+        for k in range(0, len(ids), 100):
+            for res in ec2.describe_instances(InstanceIds=ids[k:k + 100]).get("Reservations", []):
+                for i in res["Instances"]:
+                    markets[i["InstanceId"]] = {"market": "spot" if i.get("InstanceLifecycle") == "spot" else "on-demand",
+                                                "launched": i.get("LaunchTime").isoformat() if i.get("LaunchTime") else None,
+                                                "state": i["State"]["Name"]}
+    inst = [{"id": i["InstanceId"], "type": i.get("InstanceType"), "zone": i.get("AvailabilityZone"),
+             "lifecycle": i.get("LifecycleState"), "health": i.get("HealthStatus"), **markets.get(i["InstanceId"], {})}
+            for i in g.get("Instances", [])]
+    return {"exists": True, "desired": g["DesiredCapacity"], "min": g["MinSize"], "max": g["MaxSize"],
+            "on_demand_base": int(dist.get("OnDemandBaseCapacity", 0) or 0),
+            "types": [o["InstanceType"] for o in mip.get("LaunchTemplate", {}).get("Overrides", [])],
+            "instances": inst,
+            "running_spot": sum(1 for i in inst if i.get("market") == "spot" and i.get("lifecycle") == "InService"),
+            "running_on_demand": sum(1 for i in inst if i.get("market") == "on-demand" and i.get("lifecycle") == "InService")}
+
+
+def fleet_up(env, sess, boxes: int, types: list[str] | None = None, on_demand_base: int | None = None,
+             max_boxes: int | None = None) -> dict:
+    max_boxes = max_boxes or env.max_boxes or 48
+    if boxes < 1:
+        raise ValueError("boxes must be at least 1")
+    if boxes > max_boxes:
+        raise ValueError(f"{boxes} boxes exceeds the limit of {max_boxes}")
+    asg = sess.client("autoscaling", region_name=env.region)
+    cur = asg_state(env, sess)
+    types = types or (cur["types"] if cur["exists"] and cur["types"] else list(env.worker_types))
+    base = on_demand_base if on_demand_base is not None else (cur["on_demand_base"] if cur["exists"] else 0)
+    if base > boxes:
+        raise ValueError(f"the on-demand floor {base} exceeds the {boxes} boxes asked for")
+    mip = {"LaunchTemplate": {"LaunchTemplateSpecification": {"LaunchTemplateName": env.launch_template, "Version": "$Default"},
+                              "Overrides": [{"InstanceType": t} for t in types]},
+           "InstancesDistribution": {"OnDemandBaseCapacity": base, "OnDemandPercentageAboveBaseCapacity": 0,
+                                     "OnDemandAllocationStrategy": "prioritized",
+                                     "SpotAllocationStrategy": "price-capacity-optimized"}}
+    if not cur["exists"]:
+        subs, notes = subnets(env, sess, types)
+        asg.create_auto_scaling_group(AutoScalingGroupName=env.asg_name, MixedInstancesPolicy=mip, MinSize=0,
+                                      MaxSize=max_boxes, DesiredCapacity=boxes, VPCZoneIdentifier=subs,
+                                      Tags=[{"Key": "gamescope", "Value": "worker", "PropagateAtLaunch": True}])
+        return {"created": True, "desired": boxes, "types": types, "on_demand_base": base, "zones": notes}
+    reshaped = set(types) != set(cur["types"]) or base != cur["on_demand_base"]
+    if reshaped:
+        asg.update_auto_scaling_group(AutoScalingGroupName=env.asg_name, MixedInstancesPolicy=mip)
+        if set(types) != set(cur["types"]):
+            subs, _ = subnets(env, sess, types)
+            asg.update_auto_scaling_group(AutoScalingGroupName=env.asg_name, VPCZoneIdentifier=subs)
+    asg.update_auto_scaling_group(AutoScalingGroupName=env.asg_name, MaxSize=max_boxes, DesiredCapacity=boxes)
+    return {"created": False, "desired": boxes, "types": types, "on_demand_base": base, "reshaped": reshaped}
+
+
+def fleet_scale(env, sess, boxes: int) -> dict:
+    if boxes > (env.max_boxes or 48):
+        raise ValueError(f"{boxes} boxes exceeds the limit of {env.max_boxes}")
+    sess.client("autoscaling", region_name=env.region).update_auto_scaling_group(
+        AutoScalingGroupName=env.asg_name, DesiredCapacity=boxes)
+    return {"desired": boxes}
+
+
+def set_on_demand_base(env, sess, base: int) -> None:
+    asg = sess.client("autoscaling", region_name=env.region)
+    g = asg.describe_auto_scaling_groups(AutoScalingGroupNames=[env.asg_name])["AutoScalingGroups"][0]
+    mip = g["MixedInstancesPolicy"]
+    mip["InstancesDistribution"]["OnDemandBaseCapacity"] = base
+    lt = mip["LaunchTemplate"]["LaunchTemplateSpecification"]
+    lt.pop("LaunchTemplateId", None)
+    asg.update_auto_scaling_group(AutoScalingGroupName=env.asg_name, MixedInstancesPolicy=mip)
+
+
+def fleet_down(env, sess) -> dict:
+    asg = sess.client("autoscaling", region_name=env.region)
+    if not asg.describe_auto_scaling_groups(AutoScalingGroupNames=[env.asg_name])["AutoScalingGroups"]:
+        return {"desired": 0, "note": "no fleet"}
+    asg.update_auto_scaling_group(AutoScalingGroupName=env.asg_name, MinSize=0, DesiredCapacity=0)
+    return {"desired": 0}
+
+
+def queue_depths(env, sess) -> dict:
+    out = {}
+    for k in ("camera", "fuse", "dlq"):
+        url = getattr(env, f"queue_{k}")
+        if not url:
+            continue
+        try:
+            a = sess.client("sqs", region_name=env.region).get_queue_attributes(
+                QueueUrl=url, AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"])["Attributes"]
+            out[k] = {"ready": int(a["ApproximateNumberOfMessages"]), "inflight": int(a["ApproximateNumberOfMessagesNotVisible"])}
+        except Exception as e:     # noqa: BLE001
+            out[k] = {"error": str(e)[:200]}
+    return out
+
+
+# ── capacity: quotas, prices, spot placement scores ────────────────────────────────────────────
+
+def spot_prices(env, sess, types: list[str]) -> dict:
+    ec2 = sess.client("ec2", region_name=env.region)
+    r = ec2.describe_spot_price_history(InstanceTypes=types, ProductDescriptions=["Linux/UNIX"], MaxResults=300)
+    best: dict[str, dict] = {}
+    for p in r.get("SpotPriceHistory", []):
+        t, z, price = p["InstanceType"], p["AvailabilityZone"], float(p["SpotPrice"])
+        d = best.setdefault(t, {"min": price, "max": price, "zones": {}})
+        if z not in d["zones"]:
+            d["zones"][z] = price
+        d["min"], d["max"] = min(d["min"], price), max(d["max"], price)
+    for t, d in best.items():
+        zs = sorted(d["zones"].values())
+        d["median"] = zs[len(zs) // 2] if zs else None
+    return best
+
+
+def on_demand_prices(env, sess, types: list[str]) -> dict:
+    out = {}
+    try:
+        pr = sess.client("pricing", region_name="us-east-1")
+        loc = {"us-east-1": "US East (N. Virginia)", "us-east-2": "US East (Ohio)", "us-west-2": "US West (Oregon)",
+               "eu-west-2": "EU (London)", "eu-west-1": "EU (Ireland)", "ap-south-1": "Asia Pacific (Mumbai)"}.get(env.region)
+        for t in types:
+            f = [{"Type": "TERM_MATCH", "Field": "instanceType", "Value": t},
+                 {"Type": "TERM_MATCH", "Field": "operatingSystem", "Value": "Linux"},
+                 {"Type": "TERM_MATCH", "Field": "tenancy", "Value": "Shared"},
+                 {"Type": "TERM_MATCH", "Field": "preInstalledSw", "Value": "NA"},
+                 {"Type": "TERM_MATCH", "Field": "capacitystatus", "Value": "Used"}]
+            if loc:
+                f.append({"Type": "TERM_MATCH", "Field": "location", "Value": loc})
+            items = pr.get_products(ServiceCode="AmazonEC2", Filters=f, MaxResults=5)["PriceList"]
+            for it in items:
+                j = json.loads(it)
+                for term in j.get("terms", {}).get("OnDemand", {}).values():
+                    for dim in term.get("priceDimensions", {}).values():
+                        usd = float(dim["pricePerUnit"].get("USD", 0))
+                        if usd > 0:
+                            out[t] = usd
+                if t in out:
+                    break
+    except Exception:              # noqa: BLE001 -- the list-price table stands in
+        pass
+    for t in types:
+        out.setdefault(t, OD_PRICE.get(t))
+    return out
+
+
+def placement_scores(env, sess, types: list[str], target: int) -> dict:
+    """AWS's 1-10 likelihood that a spot request of `target` boxes succeeds, per zone."""
+    try:
+        ec2 = sess.client("ec2", region_name=env.region)
+        r = ec2.get_spot_placement_scores(InstanceTypes=types, TargetCapacity=max(1, target),
+                                          TargetCapacityUnitType="units", SingleAvailabilityZone=True,
+                                          RegionNames=[env.region])
+        return {"zones": {x.get("AvailabilityZoneId", x.get("Region")): x["Score"] for x in r.get("SpotPlacementScores", [])}}
+    except Exception as e:         # noqa: BLE001
+        return {"error": str(e)[:200]}
+
+
+# ── ingest + delivery boxes (fleet.ps1 -Action ingest / deliver) ───────────────────────────────
+
+def _sg_id(env, sess) -> str:
+    if env.security_group and env.security_group.startswith("sg-"):
+        return env.security_group
+    ec2 = sess.client("ec2", region_name=env.region)
+    gs = ec2.describe_security_groups(Filters=[{"Name": "group-name", "Values": [env.security_group or "gamescope-ssh"]}])["SecurityGroups"]
+    if not gs:
+        raise RuntimeError("the fleet's security group was not found -- run the environment check")
+    return gs[0]["GroupId"]
+
+
+def _running(env, sess, name: str) -> list[str]:
+    ec2 = sess.client("ec2", region_name=env.region)
+    r = ec2.describe_instances(Filters=[{"Name": "tag:Name", "Values": [name]},
+                                        {"Name": "instance-state-name", "Values": ["pending", "running"]}])
+    return [i["InstanceId"] for res in r["Reservations"] for i in res["Instances"]]
+
+
+def make_bundle(rig_dir: Path) -> tuple[Path, str]:
+    """match_worker.make_rig_bundle over an uploaded calibration folder (rig.json + calib/)."""
+    mw = cv.mod("match_worker")
+    out = Path(tempfile.mkdtemp(prefix="gsbundle_"))
+    tar, digest = mw.make_rig_bundle(rig_dir / "rig.json", out)
+    return Path(tar), digest
+
+
+def launch_ingest(env, sess, match: str, match_config: dict, bundle: tuple[Path, str], *, plan_only=False,
+                  videos=True, itype=INGEST_TYPE, vol_gb=500, keep=False, push=True) -> dict:
+    if _running(env, sess, "gamescope-ingest"):
+        raise RuntimeError("an ingest box is already running (it resumes by itself; terminate it first to relaunch)")
+    if not env.queue_camera or not env.queue_fuse:
+        raise RuntimeError("the queues are not set -- run the environment check")
+    tar, digest = bundle
+    rig_key = f"{match}/rig/rig-{digest}.tar"
+    mc = dict(match_config)
+    mc["match"] = match
+    mc["rig_bundle"] = {"key": rig_key, "hash": digest}
+    if plan_only:
+        mc["plan_only"] = True
+    for k in ("cams", "lock", "marks"):
+        if not mc.get(k):
+            raise ValueError(f"the match config lacks {k!r}")
+    s3 = sess.client("s3", region_name=env.region)
+    pre = env.store_prefix.strip("/")
+    s3.upload_file(str(tar), env.bucket, f"{pre}/{rig_key}")
+    s3.put_object(Bucket=env.bucket, Key=f"{pre}/{match}/ingest/match.json", Body=json.dumps(mc, indent=2).encode())
+    code = push_code(env, sess) if push else {"key": current_code(env, sess)}
+    after = "echo 'ingest box kept running'" if keep else \
+        'if [ $rc -eq 0 ]; then shutdown -h now; else shutdown -h +45 "ingest failed (rc $rc): box kept 45 min"; fi'
+    ud = f"""#!/bin/bash
+{code_fetch_bash(env)}
+sudo -u ubuntu -H bash /home/ubuntu/CV-perf/cloud/match/ingest_box.sh {match} {env.bucket} {env.region} {env.queue_camera} {env.queue_fuse} {"videos" if videos else "novideos"}; rc=$?
+{after}
+"""
+    iid = _run_instance(env, sess, itype, vol_gb, 600, ud, "gamescope-ingest", "ingest")
+    return {"instance_id": iid, "rig_key": rig_key, "code": code, "match_config": mc}
+
+
+def launch_box_mode(env, sess, match: str, match_config: dict, *, itype="c6i.4xlarge", vol_gb=200, keep=False,
+                    push=True) -> dict:
+    """An ingest box in a console mode that needs no rig bundle: `copy` (originals -> S3) or `sample` (the
+    calibration sample). match_config['mode'] names it; cloud/match/ingest_box.sh branches on it."""
+    if match_config.get("mode") not in ("copy", "sample"):
+        raise ValueError("launch_box_mode runs copy or sample")
+    if _running(env, sess, "gamescope-ingest"):
+        raise RuntimeError("an ingest box is already running (it resumes by itself; terminate it first to relaunch)")
+    s3 = sess.client("s3", region_name=env.region)
+    pre = env.store_prefix.strip("/")
+    s3.put_object(Bucket=env.bucket, Key=f"{pre}/{match}/ingest/match.json", Body=json.dumps(match_config, indent=2).encode())
+    code = push_code(env, sess) if push else {"key": current_code(env, sess)}
+    after = "echo 'box kept running'" if keep else \
+        'if [ $rc -eq 0 ]; then shutdown -h now; else shutdown -h +45 "box failed (rc $rc): kept 45 min"; fi'
+    ud = f"""#!/bin/bash
+{code_fetch_bash(env)}
+sudo -u ubuntu -H bash /home/ubuntu/CV-perf/cloud/match/ingest_box.sh {match} {env.bucket} {env.region} {env.queue_camera or '-'} {env.queue_fuse or '-'} novideos; rc=$?
+{after}
+"""
+    iid = _run_instance(env, sess, itype, vol_gb, 600, ud, "gamescope-ingest", "ingest")
+    return {"instance_id": iid, "code": code}
+
+
+def launch_deliver(env, sess, match: str, *, mode="upload", fixture: str | None = None, halves: str | None = None,
+                   itype="m6i.large", vol_gb=400, jobs=8, threads=4, keep=False, push=True) -> dict:
+    if _running(env, sess, "gamescope-deliver"):
+        raise RuntimeError("a delivery box is already running (a rerun resumes; terminate it first to relaunch)")
+    s3 = sess.client("s3", region_name=env.region)
+    pre = env.store_prefix.strip("/")
+    try:
+        s3.head_object(Bucket=env.bucket, Key=f"{pre}/{match}/plan.json")
+    except Exception as e:         # noqa: BLE001
+        raise RuntimeError(f"{match}/plan.json is not in the hub -- the game was never cut") from e
+    code = push_code(env, sess) if push else {"key": current_code(env, sess)}
+    after = "echo 'delivery box kept running'" if keep else \
+        'if [ $rc -eq 0 ]; then shutdown -h now; else shutdown -h +45 "delivery failed (rc $rc): box kept 45 min"; fi'
+    ud = f"""#!/bin/bash
+{code_fetch_bash(env)}
+sudo -u ubuntu -H bash /home/ubuntu/CV-perf/cloud/match/deliver_box.sh {match} {env.bucket} {env.region} {mode} {fixture or "-"} {jobs} {threads} {halves or "-"}; rc=$?
+{after}
+"""
+    iid = _run_instance(env, sess, itype, vol_gb, 500, ud, "gamescope-deliver", "deliver")
+    return {"instance_id": iid, "code": code}
+
+
+def _run_instance(env, sess, itype: str, vol_gb: int, throughput: int, user_data: str, name: str, role_tag: str) -> str:
+    if not env.image_id:
+        raise RuntimeError("no machine image set -- run the environment check")
+    ec2 = sess.client("ec2", region_name=env.region)
+    kw = dict(ImageId=env.image_id, InstanceType=itype, MinCount=1, MaxCount=1,
+              SecurityGroupIds=[_sg_id(env, sess)], IamInstanceProfile={"Name": env.ingest_role},
+              BlockDeviceMappings=[{"DeviceName": "/dev/sda1", "Ebs": {"VolumeSize": vol_gb, "VolumeType": "gp3",
+                                                                      "Throughput": throughput, "Iops": 6000,
+                                                                      "DeleteOnTermination": True}}],
+              InstanceInitiatedShutdownBehavior="terminate",
+              MetadataOptions={"HttpTokens": "required", "HttpEndpoint": "enabled"},
+              UserData=user_data.replace("\r\n", "\n"),        # botocore base64-encodes RunInstances user data itself
+              TagSpecifications=[{"ResourceType": "instance", "Tags": [{"Key": "Name", "Value": name},
+                                                                       {"Key": "gamescope", "Value": role_tag}]}])
+    if env.key_name:
+        kw["KeyName"] = env.key_name
+    r = ec2.run_instances(**kw)
+    return r["Instances"][0]["InstanceId"]

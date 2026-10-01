@@ -1,0 +1,43 @@
+# CONSOLE THREAD -- state (1 Oct 2026)
+
+Started 1 Oct 2026 from the scale thread's delivered match: "tie it all to a beautiful web application". The user
+signed off the look (the sample page) and the design (the design artifact, 14 questions answered: internal operator
+tool, hosted in a container the user starts and stops, RDS Postgres via a connection string for now, every other
+recommendation accepted, the club app stays on http until its team moves it).
+
+## Built (v0.1.0)
+
+- **Backend** (FastAPI, SQLAlchemy 2, Alembic, psycopg 3): first launch (database -> environment -> sign-in),
+  IAM Identity Center device sign-in + the AWS-profile bridge, sessions in memory, the console header + SameSite
+  cookie, the audit log (every action; failures by middleware; secrets redacted), environment checks + two fixes
+  (secrets access incl. assuming a client's role; Session Manager), games, sources (Drive service account, Drive
+  owner OAuth, the legacy SSM token; S3 own account / client role with external id / keys) with write-only secrets,
+  phase marks + per-camera kick-offs, copy / plan / cut launches (fleet.ps1's ingest in boto3, the code push),
+  calibration (sample cut, setup.zip + download script, folder upload, the doors' checklist, the bundle, the lock
+  block), provisioning (quotas, spot prices, on-demand prices, spot placement scores, the queue-simulated suggestion
+  and curve), fleet up / scale / down / push-code, the auto on-demand top-up, the monitor (S3 status + logs -> unit and
+  step rows; time left from eta.simulate on history-learned step times), unit log + retry, review (the HITL queue,
+  crops from the hub, marks in the database), delivery (hub view, pending fixtures with a one-time password, upload
+  box, receipts -> items, unconfirmed state), re-runs (preview, marks applied, the spec + messages), the backfill.
+- **Frontend** (React 18 + TypeScript + Vite + TanStack Query), the signed-off look: setup, sign-in, games, new game,
+  the game workspace (journey stepper + Overview / Source / Marks / Copy / Calibration / Plan / Process / Review /
+  Ship / Re-run / Activity), Fleet, Activity, Settings.
+- **CV side** (opt-in, tests pinned): re-runs in match_worker + match_deliver; match_ingest `sample` + `copy`;
+  drive_fetch `root_path` (S3 sources); ingest_box.sh copy / sample modes, Secrets Manager credentials, client roles,
+  S3 listing, live log every 30 s; deliver_box.sh live log.
+- **Verified**: console tests 22 (moto for AWS: fleet, sources + secrets, environment check + fixes, the re-run flow);
+  CV tests 26 new + existing worker / ingest suites; the c19 backfill on SQLite and on a real (embedded) Postgres:
+  18 windows, 92 units, 584 step runs, 34 marks; the monitor reports 133.3 min and 50.1 unit-hours (the run's
+  measured 2 h 13 m); the scheduler replays c19 within the real run's range.
+
+## Not yet done / to verify on AWS (the user runs it)
+
+1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.
+2. Backfill c19 into RDS (scripts/backfill_processed.py, offline); fetch the two receipts files for confirmed state.
+3. Settings -> Check the environment (read-only), then the two fixes (an IAM write each -- the user's call).
+4. Identity Center switched on (README steps), then delete the old keys + key pair.
+5. First live runs of the new box paths: a copy, a sample, a re-run from 9h on one c19 window (marks applied),
+   each new to AWS.
+6. Owed: IAM sign-in to RDS (no DB password); Operator / Admin enforcement (roles are recorded, not enforced);
+   e-mail on finish / failure; the AWS bill into the cost model; server-side preflight on the calibration upload
+   (today a checklist of the doors' outputs); per-file copy progress beyond the rclone stats line.

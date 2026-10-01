@@ -1,0 +1,106 @@
+"""Console settings: environment variables first, then the data volume's settings file.
+
+The database connection string is the one bootstrap value the app cannot keep in its own database. It is read
+from CONSOLE_DATABASE_URL when set (the container way); otherwise the first-launch screen asks for it and it is
+written to <data dir>/settings.json with owner-only permissions. Short-term by the user's ruling (1 Oct 2026):
+the long-term home is IAM database sign-in, after which no password exists anywhere.
+"""
+from __future__ import annotations
+
+import json
+import os
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+
+VERSION = "0.1.0"
+
+
+def data_dir() -> Path:
+    p = Path(os.environ.get("CONSOLE_DATA_DIR", "/data" if os.name != "nt" else str(Path.home() / ".gamescope-console")))
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def settings_path() -> Path:
+    return data_dir() / "settings.json"
+
+
+def _read_file() -> dict:
+    p = settings_path()
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_file(d: dict) -> None:
+    p = settings_path()
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=2), encoding="utf-8")
+    try:
+        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
+    os.replace(tmp, p)
+
+
+@dataclass
+class DbSetting:
+    url: str | None
+    source: str          # "env" | "file" | "none"
+
+
+def database_setting() -> DbSetting:
+    url = os.environ.get("CONSOLE_DATABASE_URL")
+    if url:
+        return DbSetting(normalize_db_url(url), "env")
+    url = _read_file().get("database_url")
+    if url:
+        return DbSetting(normalize_db_url(url), "file")
+    return DbSetting(None, "none")
+
+
+def save_database_url(url: str) -> None:
+    d = _read_file()
+    d["database_url"] = url
+    _write_file(d)
+
+
+def normalize_db_url(url: str) -> str:
+    """postgres:// and postgresql:// -> the psycopg 3 driver; anything else (sqlite for tests) untouched."""
+    url = url.strip()
+    for pre in ("postgres://", "postgresql://"):
+        if url.startswith(pre):
+            return "postgresql+psycopg://" + url[len(pre):]
+    return url
+
+
+def redact_db_url(url: str | None) -> str | None:
+    """postgresql+psycopg://user:****@host:5432/db -- never echo a password back to a page."""
+    if not url:
+        return url
+    head, sep, rest = url.partition("://")
+    if not sep or "@" not in rest:
+        return url
+    cred, _, host = rest.rpartition("@")
+    user = cred.split(":", 1)[0]
+    return f"{head}://{user}:****@{host}"
+
+
+def cv_repo() -> Path | None:
+    """The CV pipeline checkout the app drives (mounted read-only at /cv in the container)."""
+    p = os.environ.get("CONSOLE_CV_REPO") or ("/cv" if Path("/cv/pipeline").exists() else r"D:\Gamescope\CV")
+    p = Path(p)
+    return p if (p / "pipeline").is_dir() else None
+
+
+def static_dir() -> Path | None:
+    p = Path(os.environ.get("CONSOLE_STATIC_DIR", Path(__file__).resolve().parents[2] / "frontend" / "dist"))
+    return p if (p / "index.html").exists() else None
+
+
+def poll_seconds() -> int:
+    return int(os.environ.get("CONSOLE_POLL_S", "15"))

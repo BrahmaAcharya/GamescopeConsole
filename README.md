@@ -59,11 +59,19 @@ cd frontend; npm run dev                                                        
 
 1. AWS Organizations → create an organization (free; the gamescope account becomes its management account).
 2. IAM Identity Center → enable → create your user, turn on MFA.
-3. Permission sets: **GamescopeOperator** (S3 hub, SQS, Auto Scaling, EC2 run of ingest/delivery boxes with the
-   ingest role, Secrets Manager create/put on `gamescope/*`, SSM put of `/gamescope/app-login`, read-only IAM/EC2/
-   Service Quotas/Pricing) and **GamescopeAdmin** (AdministratorAccess) -- assign both to your user on the account.
+3. Permission sets: an **operator** set (custom, inline policy below) and an **admin** set (AdministratorAccess,
+   for the environment check's two IAM fixes and break-glass) -- assign both to your user on the fleet's account.
+   The operator policy is written from the environment, never by hand:
+   ```powershell
+   .venv\Scripts\python.exe scripts\operator_policy.py --worker-aws <match folder>\worker_aws.json
+   ```
+   (after sign-in, Settings → Operator permission set shows the same, from the saved environment). It allows what
+   the console does and nothing else: no IAM writes, no secret reads, no deletes; `tests/test_iam_policy.py` fails
+   if the console gains an AWS call the policy does not cover.
 4. In the console: Settings → sign-in method Identity Center, the start URL, region, account and permission set.
-5. Delete the old `gamescope` access keys and the `gamescope-gpu` key pair.
+5. Only after the laptop tools have an Identity Center profile too (`aws configure sso`; fleet.ps1 / fetch_clip /
+   the cloud scripts read the `gamescope` profile's long-lived keys today): delete those access keys, and the
+   `gamescope-gpu` key pair once no box needs SSH.
 
 ## Load the games processed before the console
 

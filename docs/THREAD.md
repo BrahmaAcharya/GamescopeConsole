@@ -44,6 +44,16 @@ schema with public empty, a limited user refused then migrating into a DBA-made 
 schema `gamescope` = 18 tables there, 0 in public, 4 games / 109 units / 686 step runs / 34 marks, the monitor
 08:18:20 -> 10:31:41 (133.3 min) as before.
 
+## 2 Oct: Identity Center set-up
+
+The user set up the container on RDS with their own schema, and asked to set up Identity Center first (the backfill
+later). The laptop's AWS calls used the `gamescope` profile's long-lived IAM user keys; the PEM is only the SSH key
+pair. The operator permission set's inline policy is now WRITTEN FROM THE ENVIRONMENT (`services/iam_policy.py`;
+`scripts/operator_policy.py --worker-aws` before sign-in, Settings -> Operator permission set after): every AWS call
+the console makes, no IAM writes (the two env-check fixes = the admin set), no secret reads, no deletes, PassRole only
+for the two fleet roles. `tests/test_iam_policy.py` scans the console + the pipeline modules it drives for AWS-shaped
+calls and fails on any call the policy does not cover. Tests 29.
+
 ## Not yet done / to verify on AWS (the user runs it)
 
 1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.

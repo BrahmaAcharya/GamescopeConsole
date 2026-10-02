@@ -5,7 +5,7 @@ import { dateLong } from "../lib/format";
 import { useSetup } from "../lib/session";
 import { Shell } from "../components/Shell";
 import { ENV_DEFAULTS, EnvForm } from "../components/EnvForm";
-import { Card, Checklist, ErrorNote, Field, Loading, useToast } from "../components/ui";
+import { Card, Checklist, Code, ErrorNote, Field, Loading, useToast } from "../components/ui";
 
 export default function SettingsPage() {
   const envs = useQuery({ queryKey: ["envs"], queryFn: () => get<any[]>("/api/environments") });
@@ -41,6 +41,7 @@ export default function SettingsPage() {
                 <dt>Re-runs</dt><dd>{about.data?.rerun_supported ? "supported by the pipeline" : "waiting for the pipeline change"}</dd>
               </dl>
             </Card>
+            {env && <OperatorPolicy env={env} />}
             {env && <AppLogin env={env} />}
           </div>
         </div>
@@ -91,6 +92,17 @@ function EnvEditor({ env }: { env: any }) {
       </Card>
       <Card title="Settings"><EnvForm value={v} onChange={setV} compact /></Card>
     </>
+  );
+}
+
+function OperatorPolicy({ env }: { env: any }) {
+  const q = useQuery({ queryKey: ["operator-policy", env.id, env.updated_at], queryFn: () => get(`/api/environments/${env.id}/operator-policy`), retry: false });
+  const text = q.data ? JSON.stringify(q.data, null, 2) : "";
+  return (
+    <Card title="Operator permission set" hint="Identity Center">
+      <p className="muted small">The inline policy for the <b>{env.sso_role_name || "operator"}</b> permission set, written from this environment: everything the console does, no IAM changes, no secret reads, no deletes. Paste it in Identity Center → Permission sets → the set → Inline policy.</p>
+      {q.error ? <ErrorNote error={q.error} /> : text && <Code text={text} />}
+    </Card>
   );
 }
 

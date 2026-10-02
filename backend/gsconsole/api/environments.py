@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..auth import COOKIE, STORE
 from ..deps import audit, get_db, require_session
-from ..services import envcheck
+from ..services import envcheck, iam_policy
 
 router = APIRouter(prefix="/api/environments", tags=["environments"])
 
@@ -121,6 +121,18 @@ def update_env(env_id: int, body: dict, cs=Depends(require_session), s: Session 
         setattr(e, k, v)
     audit(s, cs, "environment.update", entity="environment", entity_id=e.id, details=changed)
     return public(e)
+
+
+@router.get("/{env_id}/operator-policy")
+def operator_policy(env_id: int, _=Depends(require_session), s: Session = Depends(get_db)):
+    """The GamescopeOperator permission set's inline policy for this environment (paste into Identity Center)."""
+    e = s.get(models.Environment, env_id)
+    if not e:
+        raise HTTPException(404, "no such environment")
+    try:
+        return iam_policy.operator_policy(e)
+    except ValueError as ex:
+        raise HTTPException(409, str(ex)) from None
 
 
 class ImportIn(BaseModel):

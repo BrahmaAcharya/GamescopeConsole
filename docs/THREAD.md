@@ -54,6 +54,19 @@ the console makes, no IAM writes (the two env-check fixes = the admin set), no s
 for the two fleet roles. `tests/test_iam_policy.py` scans the console + the pipeline modules it drives for AWS-shaped
 calls and fails on any call the policy does not cover. Tests 29.
 
+## 4 Oct: sign-in as its own identity -- IAM user + MFA (route B)
+
+The user's organisation runs Identity Center from another account (the portal at <company>.awsapps.com, region
+eu-west-2; account 047824596258 = "Gamescope-dev1", a member where the user holds AWSAdministratorAccess) -- enabling
+it there would only make an account instance, which cannot grant account access. User ruling: the console must not
+sign in as the user ("I wouldn't use my credentials to login to the app at all"); route A (a console user + the
+operator permission set from the org's Identity Center admin) when that admin is back, route B now: a third sign-in
+mode `mfa_role` -- an IAM user whose only right is sts:AssumeRole on an operator role whose trust policy names that
+user and demands MFA; the sign-in page asks for the 6-digit code; `MfaRoleSource` holds the role's credentials in
+memory (no refresh: a new code). Migration 0002 (role_arn, mfa_serial, role_hours). operator_policy.py prints the
+role's trust policy (--trust-for) and the user's policy (--user-policy-for). The container should mount a folder
+holding ONLY that user's key (AWS_DIR). The start URL pasted with the address bar's '/#' is now trimmed. Tests 34.
+
 ## Not yet done / to verify on AWS (the user runs it)
 
 1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.

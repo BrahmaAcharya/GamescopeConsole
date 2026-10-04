@@ -121,3 +121,19 @@ def test_policy_endpoint(signed_in):
     p = signed_in.get(f"/api/environments/{eid}/operator-policy").json()
     assert p["Version"] == "2012-10-17"
     assert "arn:aws:s3:::gamescope-test/*" in json.dumps(p)
+
+
+def test_start_url_pasted_from_the_address_bar(client):
+    """The portal's address bar shows '.../start/#'; Identity Center registers '.../start' and refuses the rest."""
+    client.headers["x-console"] = "1"
+    body = {"name": "org", "region": "us-east-1", "auth_mode": "sso",
+            "sso_start_url": " https://example.awsapps.com/start/# ", "sso_region": " eu-west-2 ",
+            "sso_account_id": "123456789012", "sso_role_name": " SomeSet "}
+    for bad in ({"sso_start_url": "example.awsapps.com/start"}, {"sso_region": "London"}, {"sso_account_id": "1234"}):
+        r = client.post("/api/environments", json={**body, **bad})      # refused before anything is created
+        assert r.status_code == 400, (bad, r.text)
+    r = client.post("/api/environments", json=body)
+    assert r.status_code == 200, r.text
+    e = r.json()
+    assert (e["sso_start_url"], e["sso_region"], e["sso_role_name"]) == \
+        ("https://example.awsapps.com/start", "eu-west-2", "SomeSet")

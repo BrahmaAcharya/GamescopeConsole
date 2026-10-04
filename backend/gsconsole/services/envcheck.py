@@ -48,6 +48,9 @@ def run_checks(env, sess) -> dict:
     if env.auth_mode == "profile":
         out.append(item("signin", "Sign-in method", "warn",
                         "Long-lived keys from an AWS profile. Switch on IAM Identity Center and move this environment to it."))
+    elif env.auth_mode == "mfa_role":
+        out.append(item("signin", "Sign-in method", "ok",
+                        "IAM user + MFA: the operator role's short-lived credentials (the interim until Identity Center)"))
     else:
         out.append(item("signin", "Sign-in method", "ok", "IAM Identity Center with short-lived credentials"))
 

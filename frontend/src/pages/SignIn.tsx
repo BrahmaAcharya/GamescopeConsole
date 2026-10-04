@@ -15,6 +15,7 @@ export default function SignInPage() {
   const [flow, setFlow] = useState<any>(null);
   const [err, setErr] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
   const timer = useRef<number | null>(null);
   const env = (envs.data || []).find((e) => e.id === envId) || (envs.data || [])[0];
 
@@ -37,6 +38,7 @@ export default function SignInPage() {
     setErr(null); setBusy(true);
     try {
       if (env.auth_mode === "profile") { await post("/api/auth/profile", { environment_id: env.id }); return done(); }
+      if (env.auth_mode === "mfa_role") { await post("/api/auth/mfa", { environment_id: env.id, code }); setCode(""); return done(); }
       const f = await post("/api/auth/sso/start", { environment_id: env.id });
       setFlow(f);
       window.open(f.verification_uri_complete, "_blank", "noopener");
@@ -61,7 +63,19 @@ export default function SignInPage() {
         {env && env.auth_mode === "sso" && !env.sso_ready && (
           <div className="note warn small">This environment has no Identity Center details yet. Add them in Settings, or sign in with a profile for now.</div>
         )}
-        {!flow ? (
+        {env && env.auth_mode === "mfa_role" && !env.mfa_ready && (
+          <div className="note warn small">This environment has no IAM user + MFA details yet: the profile, the role and the MFA device (Settings).</div>
+        )}
+        {env?.auth_mode === "mfa_role" && !flow ? (
+          <form className="col" style={{ gap: 12 }} onSubmit={(e) => { e.preventDefault(); if (/^\d{6}$/.test(code) && !busy) start(); }}>
+            <p className="muted small">Signs in as the console's IAM user (profile "{env.aws_profile}"), which can only assume the operator role, and only with your MFA code.</p>
+            <input className="input mono" style={{ fontSize: 24, letterSpacing: ".3em", textAlign: "center" }} inputMode="numeric" autoComplete="one-time-code"
+              maxLength={6} placeholder="000000" value={code} autoFocus onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+            <button className="btn" style={{ justifyContent: "center" }} disabled={busy || !env.mfa_ready || code.length !== 6} type="submit">
+              <IShield />{busy ? "Signing in…" : "Sign in with the MFA code"}
+            </button>
+          </form>
+        ) : !flow ? (
           <>
             <p className="muted small">{env?.auth_mode === "profile"
               ? `Uses the AWS profile "${env.aws_profile || "default"}" on this machine. Long-lived keys: move to Identity Center when you can.`

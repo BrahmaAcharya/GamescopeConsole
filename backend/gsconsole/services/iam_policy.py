@@ -12,6 +12,7 @@ The account id, region, bucket, queue names and role names come from the environ
 """
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 DEFAULTS = {"asg_name": "gamescope-fleet", "worker_role": "gamescope-worker", "ingest_role": "gamescope-ingest",
@@ -91,3 +92,24 @@ def operator_policy(env) -> dict:
          "Resource": "arn:aws:iam::*:role/*", "Condition": {"Null": {"sts:ExternalId": "false"}}},
     ]
     return {"Version": "2012-10-17", "Statement": st}
+
+
+ARN_USER = re.compile(r"arn:aws:iam::\d{12}:user/[\w+=,.@/-]+")
+ARN_ROLE = re.compile(r"arn:aws:iam::\d{12}:role/[\w+=,.@/-]+")
+
+
+def role_trust_policy(user_arn: str) -> dict:
+    """The operator role's trust policy (IAM user + MFA sign-in): exactly one IAM user, and only with MFA."""
+    if not ARN_USER.fullmatch(user_arn or ""):
+        raise ValueError("the user ARN looks like arn:aws:iam::<account>:user/<name>")
+    return {"Version": "2012-10-17", "Statement": [
+        {"Sid": "OnlyTheConsoleUserWithMfa", "Effect": "Allow", "Principal": {"AWS": user_arn},
+         "Action": "sts:AssumeRole", "Condition": {"Bool": {"aws:MultiFactorAuthPresent": "true"}}}]}
+
+
+def user_policy(role_arn: str) -> dict:
+    """The IAM user's only permission: assume the operator role (whose trust policy then demands the MFA code)."""
+    if not ARN_ROLE.fullmatch(role_arn or ""):
+        raise ValueError("the role ARN looks like arn:aws:iam::<account>:role/<name>")
+    return {"Version": "2012-10-17", "Statement": [
+        {"Sid": "OnlyAssumeTheOperatorRole", "Effect": "Allow", "Action": "sts:AssumeRole", "Resource": role_arn}]}

@@ -18,8 +18,9 @@ router = APIRouter(prefix="/api/environments", tags=["environments"])
 EDITABLE = ("name", "account_id", "region", "bucket", "store_prefix", "queue_camera", "queue_fuse", "queue_dlq",
             "asg_name", "launch_template", "worker_role", "ingest_role", "security_group", "key_name", "image_id",
             "worker_types", "max_boxes", "swap_gb", "auth_mode", "aws_profile", "sso_start_url", "sso_region",
-            "sso_account_id", "sso_role_name", "secrets_kms_key", "app_api_base", "app_ui_base", "app_club_id",
-            "app_login_email", "app_login_secret", "auto_topup", "pulls_root")
+            "sso_account_id", "sso_role_name", "role_arn", "mfa_serial", "role_hours", "secrets_kms_key",
+            "app_api_base", "app_ui_base", "app_club_id", "app_login_email", "app_login_secret", "auto_topup",
+            "pulls_root")
 
 
 class EnvIn(BaseModel):
@@ -47,6 +48,9 @@ class EnvIn(BaseModel):
     sso_region: str | None = None
     sso_account_id: str | None = None
     sso_role_name: str | None = None
+    role_arn: str | None = None
+    mfa_serial: str | None = None
+    role_hours: int = 1
     secrets_kms_key: str | None = None
     app_api_base: str | None = None
     app_ui_base: str | None = None
@@ -57,11 +61,36 @@ class EnvIn(BaseModel):
     pulls_root: str | None = None
 
 
+def _clean(d: dict) -> dict:
+    """Pasted values made exact: the start URL as the portal's address bar shows it ('.../start/#') is registered
+    as '.../start' -- the device sign-in refuses anything else."""
+    u = d.get("sso_start_url")
+    if isinstance(u, str):
+        d["sso_start_url"] = u.strip().split("#", 1)[0].rstrip("/") or None
+    for k in ("sso_region", "sso_account_id", "sso_role_name", "role_arn", "mfa_serial", "aws_profile"):
+        if isinstance(d.get(k), str):
+            d[k] = d[k].strip() or None
+    return d
+
+
 def _validate(d: dict):
-    if d.get("auth_mode") not in ("sso", "profile"):
-        raise HTTPException(400, "sign-in method must be sso or profile")
+    if d.get("auth_mode") not in ("sso", "mfa_role", "profile"):
+        raise HTTPException(400, "sign-in method must be sso, mfa_role or profile")
+    if d.get("role_arn") and not re.fullmatch(r"arn:aws:iam::\d{12}:role/[\w+=,.@/-]+", d["role_arn"]):
+        raise HTTPException(400, "the role ARN looks like arn:aws:iam::<account>:role/<name>")
+    if d.get("mfa_serial") and not re.fullmatch(r"arn:aws:iam::\d{12}:mfa/[\w+=,.@/-]+", d["mfa_serial"]):
+        raise HTTPException(400, "the MFA device looks like arn:aws:iam::<account>:mfa/<name> (IAM -> the user -> "
+                                 "Security credentials -> Multi-factor authentication -> Identifier)")
+    if d.get("role_hours") is not None and not 1 <= int(d["role_hours"]) <= 12:
+        raise HTTPException(400, "a role session lasts 1 to 12 hours")
     if d.get("account_id") and not re.fullmatch(r"\d{12}", d["account_id"]):
         raise HTTPException(400, "the account id is 12 digits")
+    if d.get("sso_account_id") and not re.fullmatch(r"\d{12}", d["sso_account_id"]):
+        raise HTTPException(400, "the Identity Center account id is 12 digits")
+    if d.get("sso_start_url") and not re.fullmatch(r"https://[^\s/]+/start", d["sso_start_url"]):
+        raise HTTPException(400, "the start URL looks like https://<name>.awsapps.com/start")
+    if d.get("sso_region") and not re.fullmatch(r"[a-z]{2}(-gov)?-[a-z]+-\d", d["sso_region"]):
+        raise HTTPException(400, "the Identity Center region looks like eu-west-2")
     if d.get("bucket") and not re.fullmatch(r"[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]", d["bucket"]):
         raise HTTPException(400, "not a valid bucket name")
     if d.get("max_boxes") is not None and not 1 <= int(d["max_boxes"]) <= 500:
@@ -82,6 +111,7 @@ def bootstrap_list(s: Session = Depends(get_db)):
     """Before sign-in the page needs the environments' sign-in settings (nothing else)."""
     return [{"id": e.id, "name": e.name, "auth_mode": e.auth_mode, "region": e.region,
              "sso_ready": all(getattr(e, k) for k in ("sso_start_url", "sso_region", "sso_account_id", "sso_role_name")),
+             "mfa_ready": all(getattr(e, k) for k in ("aws_profile", "role_arn", "mfa_serial")),
              "aws_profile": e.aws_profile} for e in s.query(models.Environment).order_by(models.Environment.id)]
 
 
@@ -90,7 +120,7 @@ def create_env(body: EnvIn, request: Request, s: Session = Depends(get_db)):
     cs = STORE.get(request.cookies.get(COOKIE))
     if s.query(models.Environment).count() > 0 and not cs:
         raise HTTPException(401, "sign in to add another environment")
-    d = body.model_dump()
+    d = _clean(body.model_dump())
     _validate(d)
     if s.query(models.Environment).filter_by(name=d["name"]).first():
         raise HTTPException(409, f"an environment called {d['name']} exists")
@@ -114,7 +144,7 @@ def update_env(env_id: int, body: dict, cs=Depends(require_session), s: Session 
     e = s.get(models.Environment, env_id)
     if not e:
         raise HTTPException(404, "no such environment")
-    d = {k: v for k, v in body.items() if k in EDITABLE}
+    d = _clean({k: v for k, v in body.items() if k in EDITABLE})
     _validate({**public(e), **d})
     changed = {k: v for k, v in d.items() if getattr(e, k) != v}
     for k, v in changed.items():

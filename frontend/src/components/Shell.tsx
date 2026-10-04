@@ -48,7 +48,7 @@ export function Shell({ title, crumbs, tools, children }: { title: ReactNode; cr
               {d?.signed_in ? d.name : "Operator"} <IChevDown />
               {open && d?.signed_in && (
                 <div className="menu" role="menu" onClick={(e) => e.stopPropagation()}>
-                  <div className="mh">Signed in as <b>{d.name}</b><br />{d.mode === "sso" ? "IAM Identity Center" : "AWS profile (long-lived keys)"} · account {d.account}<br />Session ends {clock(d.expires_at, true)}</div>
+                  <div className="mh">Signed in as <b>{d.name}</b><br />{d.mode === "sso" ? "IAM Identity Center" : d.mode === "mfa_role" ? "IAM user + MFA" : "AWS profile (long-lived keys)"} · account {d.account}<br />Session ends {clock(d.expires_at, true)}</div>
                   <Link className="mi" to="/settings" onClick={() => setOpen(false)}>Settings</Link>
                   <Link className="mi" to="/activity" onClick={() => setOpen(false)}>Activity log</Link>
                   <button className="mi" onClick={async () => { await post("/api/auth/sign-out"); qc.clear(); nav("/signin"); }}>Sign out</button>

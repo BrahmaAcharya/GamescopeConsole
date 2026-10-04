@@ -66,8 +66,11 @@ class Environment(Base):
     worker_types: Mapped[list] = mapped_column(JSONT, default=lambda: ["g6.xlarge", "g5.xlarge", "g6.2xlarge", "g5.2xlarge"])
     max_boxes: Mapped[int] = mapped_column(Integer, default=48)
     swap_gb: Mapped[int] = mapped_column(Integer, default=32)
-    auth_mode: Mapped[str] = mapped_column(String(16), default="sso")      # sso | profile
-    aws_profile: Mapped[str | None] = mapped_column(String(64))
+    auth_mode: Mapped[str] = mapped_column(String(16), default="sso")      # sso | mfa_role | profile
+    aws_profile: Mapped[str | None] = mapped_column(String(64))            # profile mode; mfa_role: the IAM user's keys
+    role_arn: Mapped[str | None] = mapped_column(String(300))              # mfa_role: the operator role to assume
+    mfa_serial: Mapped[str | None] = mapped_column(String(300))            # mfa_role: the IAM user's MFA device ARN
+    role_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # <= the role's max session
     sso_start_url: Mapped[str | None] = mapped_column(String(300))
     sso_region: Mapped[str | None] = mapped_column(String(32))
     sso_account_id: Mapped[str | None] = mapped_column(String(20))

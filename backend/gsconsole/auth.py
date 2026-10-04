@@ -1,9 +1,11 @@
 """Signing in to AWS and holding the session.
 
-Every console session signs in. Two ways:
+Every console session signs in. Three ways:
 
 * sso -- IAM Identity Center device authorisation: the console shows a code, you approve it in your browser with
   your password and MFA, the console receives role credentials for the session. Nothing is written to disk.
+* mfa_role -- an IAM user whose only right is to assume the operator role, and only with a fresh MFA code typed
+  at sign-in; the role's temporary credentials stay in memory (the interim until Identity Center).
 * profile -- a named AWS CLI profile (long-lived keys in ~/.aws). The bridge until Identity Center is switched on;
   the page says so on every screen.
 
@@ -12,6 +14,7 @@ Sessions live in this process's memory only: restarting the container signs ever
 from __future__ import annotations
 
 import datetime as dt
+import re
 import secrets
 import threading
 import time
@@ -63,6 +66,43 @@ class ProfileSource(CredentialSource):
 
     def session(self, region=None):
         return boto3.Session(profile_name=self.profile, region_name=region)
+
+
+class MfaRoleSource(CredentialSource):
+    """IAM user + MFA (the interim until the organisation's Identity Center hands out a console user): the user's
+    long-lived keys (an AWS profile) are allowed exactly one thing -- assume the operator role -- and the role's
+    trust policy demands a fresh MFA code. The role's temporary credentials stay in memory; when they end, the
+    operator signs in again with a new code (nothing refreshes them: that would need the phone)."""
+
+    mode = "mfa_role"
+
+    def __init__(self, creds: dict):
+        self.creds = creds
+        self.expiry = creds["Expiration"]
+
+    @staticmethod
+    def session_name(base: boto3.Session) -> str:
+        """console-<IAM user name>: the role session -- so CloudTrail and the console's audit name the person."""
+        arn = base.client("sts").get_caller_identity()["Arn"]
+        return re.sub(r"[^\w+=,.@-]", "-", "console-" + arn.rsplit("/", 1)[-1])[:64]
+
+    @classmethod
+    def assume(cls, profile: str | None, role_arn: str, mfa_serial: str, code: str, hours: int,
+               region: str | None = None) -> "MfaRoleSource":
+        base = boto3.Session(profile_name=profile or None, region_name=region)
+        r = base.client("sts").assume_role(RoleArn=role_arn, RoleSessionName=cls.session_name(base),
+                                           SerialNumber=mfa_serial, TokenCode=code, DurationSeconds=int(hours) * 3600)
+        return cls(r["Credentials"])
+
+    def session(self, region=None):
+        if utcnow() >= self.expiry:
+            raise PermissionError("your sign-in has expired -- sign in again")
+        c = self.creds
+        return boto3.Session(aws_access_key_id=c["AccessKeyId"], aws_secret_access_key=c["SecretAccessKey"],
+                             aws_session_token=c["SessionToken"], region_name=region)
+
+    def expires_at(self):
+        return self.expiry
 
 
 class SsoSource(CredentialSource):

@@ -3,7 +3,7 @@ import { Field } from "./ui";
 
 export const ENV_DEFAULTS = {
   name: "gamescope", region: "us-east-1", auth_mode: "sso", aws_profile: "gamescope", sso_start_url: "", sso_region: "us-east-1",
-  sso_account_id: "", sso_role_name: "GamescopeOperator", account_id: "", bucket: "", store_prefix: "matches",
+  sso_account_id: "", sso_role_name: "GamescopeOperator", role_arn: "", mfa_serial: "", role_hours: 1, account_id: "", bucket: "", store_prefix: "matches",
   queue_camera: "", queue_fuse: "", queue_dlq: "", asg_name: "gamescope-fleet", launch_template: "gamescope-worker",
   worker_role: "gamescope-worker", ingest_role: "gamescope-ingest", security_group: "gamescope-ssh", key_name: "",
   image_id: "", worker_types: ["g6.xlarge", "g5.xlarge", "g6.2xlarge", "g5.2xlarge"], max_boxes: 48, auto_topup: true,
@@ -52,6 +52,9 @@ export function EnvForm({ value, onChange, compact }: { value: any; onChange: (v
           <button type="button" className={v.auth_mode === "sso" ? "on" : ""} onClick={() => onChange({ ...v, auth_mode: "sso" })}>
             <span className="rec">Recommended</span><b>IAM Identity Center</b><span>Password + MFA every session; short-lived credentials kept in memory only.</span>
           </button>
+          <button type="button" className={v.auth_mode === "mfa_role" ? "on" : ""} onClick={() => onChange({ ...v, auth_mode: "mfa_role" })}>
+            <b>IAM user + MFA</b><span>A user that can only assume the operator role, and only with your phone's code. Short-lived credentials.</span>
+          </button>
           <button type="button" className={v.auth_mode === "profile" ? "on" : ""} onClick={() => onChange({ ...v, auth_mode: "profile" })}>
             <b>AWS profile</b><span>The long-lived keys in your user folder. A bridge until Identity Center is on.</span>
           </button>
@@ -62,6 +65,13 @@ export function EnvForm({ value, onChange, compact }: { value: any; onChange: (v
             <Field label="Identity Center region"><input className="input" value={v.sso_region} onChange={set("sso_region")} /></Field>
             <Field label="Account id"><input className="input mono" value={v.sso_account_id} onChange={set("sso_account_id")} /></Field>
             <Field label="Permission set (role)" help="The Operator permission set"><input className="input" value={v.sso_role_name} onChange={set("sso_role_name")} /></Field>
+          </div>
+        ) : v.auth_mode === "mfa_role" ? (
+          <div className="form">
+            <Field label="Profile with the user's access key" help="In your .aws folder (mounted read-only into the container); its only right is to assume the role"><input className="input mono" value={v.aws_profile ?? ""} onChange={set("aws_profile")} /></Field>
+            <Field label="Session hours" help="At most the role's maximum session duration (AWS default 1)"><input className="input" type="number" min={1} max={12} value={v.role_hours ?? 1} onChange={(e) => onChange({ ...v, role_hours: Number(e.target.value) })} /></Field>
+            <Field label="Operator role ARN" help="IAM → Roles → the role → ARN" full><input className="input mono" placeholder="arn:aws:iam::<account>:role/<name>" value={v.role_arn ?? ""} onChange={set("role_arn")} /></Field>
+            <Field label="MFA device ARN" help="IAM → Users → the user → Security credentials → Multi-factor authentication → Identifier" full><input className="input mono" placeholder="arn:aws:iam::<account>:mfa/<name>" value={v.mfa_serial ?? ""} onChange={set("mfa_serial")} /></Field>
           </div>
         ) : (
           <div className="form">

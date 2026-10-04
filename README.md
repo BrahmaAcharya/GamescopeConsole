@@ -52,8 +52,26 @@ cd frontend; npm run dev                                                        
 2. **Environment.** Name, region, how you sign in, and the fleet (paste `worker_aws.json` + `image.json` from the
    match folder to fill it in). Then **Settings → Check the environment**: every piece of the fleet is checked, and
    two fixes are one click (the ingest role reading console secrets; Session Manager instead of SSH keys).
-3. **Sign in.** IAM Identity Center (password + MFA every session, credentials in memory only) -- or, until
-   Identity Center is switched on, an AWS profile (the banner says so on every screen).
+3. **Sign in.** IAM Identity Center (password + MFA every session, credentials in memory only); or an IAM user +
+   MFA (below) when the organisation's Identity Center is not yours to change; or, as a last bridge, an AWS
+   profile (the banner says so on every screen).
+
+### IAM user + MFA (when Identity Center is run by someone else)
+
+Inside the fleet's account, with an admin login: a user whose ONLY right is to assume an operator role, and a role
+that trusts only that user and only with MFA. The console asks for the 6-digit code at every sign-in; the role's
+credentials (1-12 h, at most the role's maximum session) stay in memory. The three policies are generated:
+
+```powershell
+.venv\Scripts\python.exe scripts\operator_policy.py --trust-for <user ARN>          # the role's trust policy
+.venv\Scripts\python.exe scripts\operator_policy.py --worker-aws <match>\worker_aws.json   # the role's permissions
+.venv\Scripts\python.exe scripts\operator_policy.py --user-policy-for <role ARN>     # the user's only permission
+```
+
+Keep the user's access key in a folder of its own (`aws configure --profile <name>` with `AWS_SHARED_CREDENTIALS_FILE`
+/ `AWS_CONFIG_FILE` pointing there) and set `AWS_DIR` to that folder before `docker compose up`, so the container
+sees that one key and nothing else from your `.aws`. Settings → IAM user + MFA: the profile, the session hours, the
+role ARN and the MFA device ARN.
 
 ### Switching on IAM Identity Center (once, in the AWS console)
 

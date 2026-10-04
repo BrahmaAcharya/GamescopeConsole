@@ -1,12 +1,15 @@
 """Sign in / out. Every console session proves who it is to AWS; the session cookie is HttpOnly + SameSite=Strict."""
 from __future__ import annotations
 
+import re
+
+from botocore.exceptions import ClientError, NoCredentialsError, ProfileNotFound
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from .. import models
-from ..auth import COOKIE, STORE, Identity, ProfileSource, SsoSource
+from ..auth import COOKIE, STORE, Identity, MfaRoleSource, ProfileSource, SsoSource
 from ..deps import audit, environment_for, get_db, optional_session
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -42,7 +45,7 @@ class StartIn(BaseModel):
 def sso_start(body: StartIn, s: Session = Depends(get_db)):
     env = environment_for(s, body.environment_id)
     if env.auth_mode != "sso":
-        raise HTTPException(409, f"environment {env.name} signs in with a profile, not Identity Center")
+        raise HTTPException(409, f"environment {env.name} does not sign in with Identity Center")
     missing = [k for k in ("sso_start_url", "sso_region", "sso_account_id", "sso_role_name") if not getattr(env, k)]
     if missing:
         raise HTTPException(409, "Identity Center details missing: " + ", ".join(missing))
@@ -80,7 +83,7 @@ def sso_poll(body: PollIn, request: Request, response: Response, s: Session = De
 def profile_sign_in(body: StartIn, request: Request, response: Response, s: Session = Depends(get_db)):
     env = environment_for(s, body.environment_id)
     if env.auth_mode != "profile":
-        raise HTTPException(409, f"environment {env.name} signs in with Identity Center")
+        raise HTTPException(409, f"environment {env.name} does not sign in with a profile")
     src = ProfileSource(env.aws_profile)
     try:
         ident = Identity.from_sts(src.session(env.region))
@@ -89,6 +92,51 @@ def profile_sign_in(body: StartIn, request: Request, response: Response, s: Sess
     cs = STORE.create(ident, src, env.id)
     _remember(s, ident)
     audit(s, cs, "auth.sign_in", entity="environment", entity_id=env.id, details={"mode": "profile", "profile": env.aws_profile})
+    _set_cookie(response, request, cs.token)
+    return {"state": "done", **cs.public()}
+
+
+class MfaIn(BaseModel):
+    code: str
+    environment_id: int | None = None
+
+
+@router.post("/mfa")
+def mfa_sign_in(body: MfaIn, request: Request, response: Response, s: Session = Depends(get_db)):
+    """IAM user + MFA: the profile's keys assume the operator role with the code from the operator's phone."""
+    env = environment_for(s, body.environment_id)
+    if env.auth_mode != "mfa_role":
+        raise HTTPException(409, f"environment {env.name} does not sign in with an IAM user + MFA")
+    missing = [label for k, label in (("aws_profile", "profile"), ("role_arn", "role ARN"), ("mfa_serial", "MFA device"))
+               if not getattr(env, k)]
+    if missing:
+        raise HTTPException(409, "IAM user + MFA details missing in Settings: " + ", ".join(missing))
+    code = body.code.strip().replace(" ", "")
+    if not re.fullmatch(r"\d{6}", code):
+        raise HTTPException(400, "the MFA code is the 6 digits your authenticator app shows")
+    hours = env.role_hours or 1
+    try:
+        src = MfaRoleSource.assume(env.aws_profile, env.role_arn, env.mfa_serial, code, hours, env.region)
+        ident = Identity.from_sts(src.session(env.region))
+    except ProfileNotFound:
+        raise HTTPException(403, f"no AWS profile called {env.aws_profile} in the .aws folder the console reads "
+                                 "(mounted read-only into the container)") from None
+    except NoCredentialsError:
+        raise HTTPException(403, f"the profile {env.aws_profile} holds no access key") from None
+    except ClientError as e:
+        err = e.response.get("Error", {})
+        msg = err.get("Message", str(e))
+        if "DurationSeconds" in msg or "MaxSessionDuration" in msg:
+            raise HTTPException(403, f"the role allows shorter sessions than {hours} h: lower the hours in Settings, "
+                                     "or raise the role's maximum session duration in IAM") from None
+        if err.get("Code") in ("AccessDenied", "AccessDeniedException"):
+            raise HTTPException(403, "AWS refused the sign-in -- a wrong or already-used code, another MFA device, "
+                                     f"or the role's trust policy does not name this user ({msg})") from None
+        raise HTTPException(403, f"AWS refused the sign-in: {msg}") from None
+    cs = STORE.create(ident, src, env.id)
+    _remember(s, ident)
+    audit(s, cs, "auth.sign_in", entity="environment", entity_id=env.id,
+          details={"mode": "mfa_role", "role": env.role_arn, "profile": env.aws_profile, "hours": hours})
     _set_cookie(response, request, cs.token)
     return {"state": "done", **cs.public()}
 

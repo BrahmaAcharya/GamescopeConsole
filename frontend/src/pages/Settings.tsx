@@ -99,8 +99,8 @@ function OperatorPolicy({ env }: { env: any }) {
   const q = useQuery({ queryKey: ["operator-policy", env.id, env.updated_at], queryFn: () => get(`/api/environments/${env.id}/operator-policy`), retry: false });
   const text = q.data ? JSON.stringify(q.data, null, 2) : "";
   return (
-    <Card title="Operator permission set" hint="Identity Center">
-      <p className="muted small">The inline policy for the <b>{env.sso_role_name || "operator"}</b> permission set, written from this environment: everything the console does, no IAM changes, no secret reads, no deletes. Paste it in Identity Center → Permission sets → the set → Inline policy.</p>
+    <Card title="Operator policy" hint="least privilege">
+      <p className="muted small">Written from this environment: everything the console does, no IAM changes, no secret reads, no deletes. Identity Center: the permission set's inline policy. IAM user + MFA: the operator role's permissions policy.</p>
       {q.error ? <ErrorNote error={q.error} /> : text && <Code text={text} />}
     </Card>
   );

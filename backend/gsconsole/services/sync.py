@@ -108,9 +108,11 @@ def sync_process(s: Session, game: models.Game, run: models.Run, store, *, marke
     windows = upsert_windows(s, game, run.match, plan)
     frames_of = {n: w.frames for n, w in windows.items()}
     have = {u.uid: u for u in s.query(models.Unit).filter_by(run_id=run.id)}
+    from .check import MISSING_GRACE_S
     states: dict[str, str] = {}
     summary = {"units": 0, "logs": 0, "done": 0, "running": 0, "failed": 0}
     units = rerun_units(plan, run) if run.kind == "rerun" else plan_units(plan)
+    waiting_acc = 0                  # done fusion units whose acceptance.json has not landed yet (within the grace)
     for pu in units:
         uid = pu["id"]
         st = _json(store, k_unit(run.match, uid, "status.json")) or {}
@@ -149,10 +151,19 @@ def sync_process(s: Session, game: models.Game, run: models.Run, store, *, marke
             done = _json(store, k_unit(run.match, uid, "done.json")) or {}
             row.zip_key = done.get("zip") or row.zip_key
         win = windows.get(pu.get("window")) if pu["kind"] == "fusion" else None
-        if win is not None and state == "done" and (win.metrics is None or prev_state != state or force_logs):
-            acc = _json(store, k_unit(run.match, uid, "acceptance.json"))      # the Check's numbers (fusion units)
-            if acc:
+        held = (win.metrics or {}) if win is not None else {}
+        # the Check's numbers (fusion units): fetched until the window holds THIS unit's record -- the box writes the
+        # file AFTER status 'done' (a re-run window held the original's numbers for good when the first tick missed
+        # it; review of CV c3c9d65) -- and an older record never replaces a newer one (an original run still active
+        # beside its re-run). `made` is ISO-8601 UTC, so the strings order in time.
+        if win is not None and state == "done" and (held.get("unit") != uid or prev_state != state or force_logs):
+            acc = _json(store, k_unit(run.match, uid, "acceptance.json"))
+            if acc and (not held or acc.get("unit") == held.get("unit")
+                        or str(acc.get("made") or "") >= str(held.get("made") or "")):
                 win.metrics = acc
+            if (win.metrics or {}).get("unit") != uid and row.ended_at is not None \
+                    and (models.now() - row.ended_at).total_seconds() <= MISSING_GRACE_S:
+                waiting_acc += 1     # the run stays active until the file lands (or the grace runs out)
         need_log = state == "running" or force_logs or (state in ("done", "failed") and prev_state != state)
         if need_log and st:
             text = (store.get_bytes(k_unit(run.match, uid, "log.txt")) or b"").decode("utf-8", "replace")
@@ -166,7 +177,7 @@ def sync_process(s: Session, game: models.Game, run: models.Run, store, *, marke
         summary[state] = summary.get(state, 0) + 1
         _ = prev_updated
     total = len(units)
-    if summary.get("done", 0) == total and total:
+    if summary.get("done", 0) == total and total and not waiting_acc:
         if run.state != "done":
             run.state = "done"
             fleet_ends = [u.ended_at for u in have.values() if u.ended_at and u.kind != "data"]

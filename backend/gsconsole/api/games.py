@@ -219,12 +219,20 @@ def put_kits(slug: str, body: KitsIn, cs=Depends(require_session), s: Session = 
 
 # -- the Check + the verdict ------------------------------------------------------------------
 
+def _judge_window(w: models.Window, unit: models.Unit | None) -> dict:
+    """The window's Check (check.judge_window: 'missing' after the grace, review of CV c3c9d65)."""
+    return check.judge_window(w.metrics, unit.state if unit else None, unit.ended_at if unit else None, models.now())
+
+
 def _check_view(s: Session, g: models.Game) -> dict:
     wins = s.query(models.Window).filter_by(game_id=g.id, match=g.slug).order_by(models.Window.idx).all()
-    units = {(u.window, u.kind): u.state for u in s.query(models.Unit).join(models.Run, models.Run.id == models.Unit.run_id)
+    units = {(u.window, u.kind): u for u in s.query(models.Unit).join(models.Run, models.Run.id == models.Unit.run_id)
              .filter(models.Unit.game_id == g.id, models.Run.match == g.slug, models.Run.kind == "process")}
-    rows = [{"window": w.name, "half": w.half, "fusion": units.get((w.name, "fusion")), "metrics": w.metrics,
-             **check.judge(w.metrics)} for w in wins]
+    rows = []
+    for w in wins:
+        u = units.get((w.name, "fusion"))
+        rows.append({"window": w.name, "half": w.half, "fusion": u.state if u else None, "metrics": w.metrics,
+                     **_judge_window(w, u)})
     done = bool(rows) and all(r["fusion"] == "done" for r in rows)
     return {"windows": rows, "verdict": g.verdict, "thresholds": check.THRESHOLDS, "role": g.role,
             "all_processed": done, "gate": g.role == "sample"}
@@ -252,7 +260,9 @@ def put_verdict(slug: str, body: VerdictIn, cs=Depends(require_session), s: Sess
     if body.state == "ok" and not chk["all_processed"]:
         raise HTTPException(409, "every window must finish processing before an OK")
     g.verdict = {"state": body.state, "by": cs.identity.arn, "name": cs.identity.name, "at": models.now().isoformat(),
-                 "note": body.note, "numbers": {r["window"]: {"state": r["state"], "metrics": r["metrics"]} for r in chk["windows"]}}
+                 "note": body.note, "numbers": {r["window"]: {"state": r["state"], "metrics": r["metrics"]} for r in chk["windows"]},
+                 # the windows the OK was given without numbers (missing / pending / not collected), named, never silent
+                 "unchecked": [r["window"] for r in chk["windows"] if not r["metrics"] or r["metrics"].get("error")]}
     audit(s, cs, "game.verdict", entity="game", entity_id=g.id, game_id=g.parent_id or g.id,
           details={"run": g.slug, "state": body.state, "note": body.note})
     return {"verdict": g.verdict}

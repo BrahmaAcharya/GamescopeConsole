@@ -168,6 +168,33 @@ predates phase 0/1: their next rebuild applies migrations 0003 + 0004 to their s
 7. Phones (05-Sep style: 1-min VFR HEVC chunks, drops, a camera at 30.000 fps): the solo unit, the sidecar .json as
    the W seed, PTS sync -- at the next phone game.
 
+### 5 Oct, thread 2: c3c9d65 REVIEWED + FIXED (item 1 done)
+Two adversarial reviews (81 + 48 agents, each finding verified three ways; CV HANDOFF console-3 has the CV side).
+Nothing in c3c9d65 could fail or retry a fusion unit. Fixed on the console side:
+- The camera-pair items are INFORMATION ONLY. 9a2's nearest-box median pools bodies the other camera never saw: on
+  c19's good maps it reads 0.78-2.81 m, so every c19 window read LOOK or FAIL under the old 1.2 / 2.0 m bars (the "pass
+  at 0.70-1.13 m" history was the co-travel column, capped at the 1.5 m gate by construction). The agree thresholds
+  are gone from check.THRESHOLDS (the phase-1 list above is superseded on this point).
+- The clock reads clock_state: unmeasured / refused / unconfirmed / corrected / no-marker = LOOK with what 7a2
+  measured; c19 camera_02 had no measurement in 7 of 18 windows and read "+0, pass".
+- The paint check is never a pass: it scores only samples inside the dilated outline, so a map that pushes lines out
+  improves its own score (i00001: maps shifted 8-20 m and Sep-23's broken camera_04 map scored as well as the verified
+  ones). INFO, LOOK when its numbers are bad (under half the samples found paint, or 12+ px).
+- A window whose fusion unit finished 15 min ago without numbers reads 'missing' (LOOK) on the Check tab AND the
+  journey (check.judge_window); the verdict records `unchecked` windows.
+- sync: a re-run window keeps fetching until it holds ITS unit's record (the box writes acceptance.json after status
+  'done'), an older record never replaces a newer one, and a run stays active until its last record lands (within the
+  grace).
+- judge(): PASS and INFO tied at rank 0, so a window's state came from whichever item came first; fixed.
+- Tests 62 (+7). Preview checked on a scratch SQLite (the Check page with a c19-like window + a missing one).
+**What the Check grades now: the sway anchor and the clock.** The calibration itself is the eye check's until a
+same-body agreement number (9a2) and a shift-sensitive paint score exist -- both to design with the user.
+**Not done (the auto-mode classifier refused the CV edits; the user's call):** validate the match config's
+`delivery` map at ingest; upload only the newest zip per half (match_deliver.upload sends every version, sorted as text).
+**The first GoPro game: footage not in yet, and it is a DIFFERENT pitch** -> calibrate from scratch on the calibration
+clip; the measured pitch length/width, the recorder settings (Linear lens, HyperSmooth / horizon lock off on Sep-19) and
+the two fixture ids are needed. A rebuild picks up the console fixes (no new migration).
+
 **Still the user's (never mine).** Route A (an org Identity Center console user + the operator permission set)
 when the admin is back; move `MinimumCommands.txt` out of the CV checkout (the container sees it via /cv); the c19 /
 smp hub expiry (~29 Oct); every AWS / S3 / Drive action (I hand commands, the user runs them).

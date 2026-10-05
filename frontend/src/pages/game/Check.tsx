@@ -33,7 +33,7 @@ export default function Check({ game }: { game: any }) {
     <div className="stack">
       <Card title="Check" hint={d.gate ? "the full game waits for your OK on this sample" : "your verdict on this run"}
         right={v?.state ? <Pill state={v.state} /> : d.all_processed ? <Pill state="waiting">Waiting for you</Pill> : <Pill state="running">Processing</Pill>}>
-        <p className="muted small">Numbers per window, from the boxes. Thresholds come from your history (camera agreement passed at 0.70-1.13 m on i00021 and failed at 2.5-4 m on i00019); they are provisional until this first sample tunes them. The eye check stays yours: open a window locally below.</p>
+        <p className="muted small">Numbers per window, from the boxes. The sway, clock and paint thresholds come from your history and are provisional until this first sample tunes them. The camera-pair box numbers are shown, not graded: they count bodies the other camera never saw, so on good maps they still read 0.8-2.8 m. A clock the boxes could not measure reads as a note, never as a pass. The eye check stays yours: open a window locally below.</p>
         {d.windows.length === 0 ? <p className="muted">No windows yet: cut and process the run first.</p> : (
           <div className="table-wrap">
             <table className="t">

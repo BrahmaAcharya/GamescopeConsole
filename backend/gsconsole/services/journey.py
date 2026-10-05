@@ -193,7 +193,12 @@ def _run_overview(s: Session, game: models.Game) -> dict:
         put("plan", "todo", "cut after the marks")
     put("process", *_process_state(units, process))
     wins = s.query(models.Window).filter_by(game_id=game.id, match=game.slug).all()
-    judged = [check.judge(w.metrics) for w in wins]
+    fus = {u.window: u for u in s.query(models.Unit).join(models.Run, models.Run.id == models.Unit.run_id)
+           .filter(models.Unit.game_id == game.id, models.Run.match == game.slug, models.Run.kind == "process",
+                   models.Unit.kind == "fusion")}
+    now = models.now()
+    judged = [check.judge_window(w.metrics, getattr(fus.get(w.name), "state", None),
+                                 getattr(fus.get(w.name), "ended_at", None), now) for w in wins]
     have = [j for j in judged if j["state"] != "pending"]
     v = (game.verdict or {}).get("state")
     if v == "ok":

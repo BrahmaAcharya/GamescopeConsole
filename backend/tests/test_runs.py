@@ -71,13 +71,14 @@ def test_a_full_game_runs_sample_then_the_rest(signed_in):
         s.flush()
         pr = s.query(models.Run).filter_by(game_id=run.id).one()
         s.add(models.Window(game_id=run.id, match="cob26s1", name="cob26s1_h1w01", half="h1", idx=0, ref_start=0, frames=9000,
-                            metrics={"pairs": [{"a": "camera_01", "b": "camera_02", "median_m": 0.9, "n": 400}]}))
+                            metrics={"pairs": [{"a": "camera_01", "b": "camera_02", "median_m": 0.9, "n": 400}],
+                                     "cameras": {"camera_01": {"paint_px": 4.0, "paint_found": 0.95}}}))
         s.add(models.Unit(run_id=pr.id, game_id=run.id, uid="fuse/cob26s1_h1w01", kind="fusion",
                           window="cob26s1_h1w01", state="done"))
     chk = signed_in.get("/api/games/cob26s1/check").json()
-    assert chk["gate"] and chk["all_processed"] and chk["windows"][0]["state"] == "pass"
+    assert chk["gate"] and chk["all_processed"] and chk["windows"][0]["state"] == "info"   # nothing graded is bad
     v = signed_in.post("/api/games/cob26s1/verdict", json={"state": "ok", "note": "looks right"}).json()["verdict"]
-    assert v["state"] == "ok" and v["numbers"]["cob26s1_h1w01"]["state"] == "pass"
+    assert v["state"] == "ok" and v["numbers"]["cob26s1_h1w01"]["state"] == "info" and v["unchecked"] == []
     full = signed_in.post("/api/games/cob26/runs", json={"role": "full"}).json()
     assert full["slug"] == "cob26f" and full["done_matches"] == ["cob26s1"]
     assert signed_in.post("/api/games/cob26/runs", json={"role": "full"}).status_code == 409   # one full run
@@ -239,9 +240,131 @@ def test_sync_brings_each_windows_acceptance_numbers(signed_in):
         assert w.metrics == acc
     j = check.judge(acc)
     states = {i["key"]: i["state"] for i in j["items"]}
-    assert states["agree:camera_01:camera_02"] == "fail"                 # 2.6 m: the i00019 failure range
-    assert states["clock:camera_01"] == "look" and states["sway:camera_01"] == "pass" and states["paint:camera_01"] == "pass"
-    assert j["state"] == "fail" and check.judge(None)["state"] == "pending"
+    assert states["agree:camera_01:camera_02"] == "info"                 # shown, never graded (review of CV c3c9d65)
+    assert states["clock:camera_01"] == "look" and states["sway:camera_01"] == "pass" and states["paint:camera_01"] == "info"
+    assert j["state"] == "look" and check.judge(None)["state"] == "pending"
+
+
+def test_the_box_table_of_a_good_c19_window_is_information_not_a_failure():
+    """c19_h2aw01 camera_02 -> camera_04 on the delivered maps: 2.81 m nearest-box median at 31% in gate, co-travelling
+    pairs at 0.99 m. Under the old bars every c19 window read LOOK or FAIL on good maps."""
+    acc = {"version": 1, "cameras": {}, "problems": [],
+           "pairs": [{"a": "camera_02", "b": "camera_04", "n": 21000, "median_m": 2.81, "p90_m": 19.0, "in_gate": 0.31,
+                      "co_travel_pairs": 266, "co_travel_median_m": 0.99}]}
+    j = check.judge(acc)
+    assert j["state"] == "info" and j["items"][0]["state"] == "info"
+    assert "0.99 m over 266 pairs" in j["items"][0]["detail"] and "31% in gate" in j["items"][0]["detail"]
+
+
+def test_a_clock_the_boxes_never_measured_is_a_note_not_a_pass():
+    cams = {"camera_02": {"clock_shift_f": 0.0, "clock_state": "unmeasured", "clock_residual_f": None},
+            "camera_03": {"clock_shift_f": -4.0, "clock_state": "verified", "clock_residual_f": -0.1},
+            "camera_04": {"clock_shift_f": 0.0}}                                   # an acceptance.json before the states
+    j = check.judge({"version": 1, "cameras": cams, "pairs": [], "problems": []})
+    by = {i["key"]: i for i in j["items"]}
+    assert by["clock:camera_02"]["state"] == "look" and "unverified" in by["clock:camera_02"]["detail"]
+    assert by["clock:camera_03"]["state"] == "look" and "re-measured at -0.1" in by["clock:camera_03"]["detail"]
+    assert by["clock:camera_04"]["state"] == "pass"
+
+
+def test_the_paint_check_is_never_a_pass_and_asks_for_a_look_only_when_its_numbers_are_bad():
+    """Second review (5 Oct): on i00001 maps shifted 8-20 m -- and Sep-23's broken camera_04 map -- scored as well as the
+    verified ones (the score drops what a wrong map pushes out of the outline), so a good number certifies nothing."""
+    cam = {"paint_px": 0.0, "paint_found": 0.31, "paint_all_px": 40.0,
+           "paint_lines": {"halfway": {"all_px": 0.0, "found": 0.95}, "touchline_xneg": {"all_px": 40.0, "found": 0.0}}}
+    j = check.judge({"version": 1, "cameras": {"camera_01": cam}, "pairs": [], "problems": []})
+    it = j["items"][0]
+    assert it["state"] == "look" and "31% of the line samples" in it["detail"] and "worst line touchline_xneg" in it["detail"]
+    ok = dict(cam, paint_px=4.0, paint_found=0.93, paint_all_px=4.5, paint_lines={"halfway": {"all_px": 4, "found": 0.95}})
+    good = check.judge({"version": 1, "cameras": {"camera_01": ok}, "pairs": [], "problems": []})
+    assert good["state"] == "info" and good["items"][0]["state"] == "info" and "not graded" in good["items"][0]["detail"]
+    far = dict(ok, paint_px=14.0)
+    assert check.judge({"version": 1, "cameras": {"camera_01": far}, "pairs": [], "problems": []})["state"] == "look"
+
+
+def test_a_refused_clock_shows_what_7a2_measured():
+    cam = {"clock_shift_f": 0.0, "clock_state": "refused", "clock_residual_f": 4.6}
+    it = check.judge({"version": 1, "cameras": {"camera_04": cam}, "pairs": [],
+                      "problems": ["camera_04: 7a2 measured +4.6 f and did not write it (a drift refusal)"]})["items"]
+    assert len(it) == 1 and it[0]["state"] == "look" and "7a2 measured +4.6 f" in it[0]["detail"]
+
+
+def test_a_run_stays_active_until_its_last_acceptance_lands(signed_in):
+    """The box writes acceptance.json after status 'done' (and after it queues the half's data unit): a run whose
+    units are all done must not close -- and stop syncing -- before the last file lands (within the grace)."""
+    from gsconsole import db, models
+    from gsconsole.services import sync
+    w = "syn3_h1w01"
+    plan = {"match": "syn3", "windows": [{"name": w, "half": "h1", "index": 0, "ref_start": 0, "frames": 1800,
+                                          "cams": {"camera_01": {"status": "ok"}}}],
+            "units": [{"id": f"fuse/{w}", "kind": "fusion", "window": w, "deps": []}]}
+    ended = models.now().isoformat()
+    hub = _Hub({"syn3/plan.json": plan, f"syn3/units/fuse/{w}/status.json": {"state": "done", "ended": ended},
+                "syn3/units/data/h1/status.json": {"state": "done", "ended": ended}})
+    with db.session() as s:
+        g = models.Game(slug="syn3", name="syn", environment_id=s.query(models.Environment).first().id)
+        s.add(g)
+        s.flush()
+        run = models.Run(game_id=g.id, kind="process", match="syn3", state="running")
+        s.add(run)
+        s.flush()
+        sync.sync_process(s, g, run, hub)
+        assert run.state == "running"                              # done, the numbers not in yet: keep syncing
+        hub.files[f"syn3/units/fuse/{w}/acceptance.json"] = json.dumps(
+            {"version": 1, "unit": f"fuse/{w}", "made": ended, "cameras": {}, "pairs": [], "problems": []}).encode()
+        sync.sync_process(s, g, run, hub)
+        assert run.state == "done" and s.query(models.Window).filter_by(game_id=g.id).one().metrics["unit"] == f"fuse/{w}"
+
+
+def test_a_rerun_window_takes_the_reruns_numbers_when_they_land_after_done(signed_in):
+    """The box writes acceptance.json AFTER status 'done': a re-run window used to keep the ORIGINAL run's numbers
+    for good when the first 'done' tick came before the file (review of CV c3c9d65)."""
+    from gsconsole import db, models
+    from gsconsole.services import sync
+    w = "syn2_h1w01"
+    plan = {"match": "syn2", "windows": [{"name": w, "half": "h1", "index": 0, "ref_start": 0, "frames": 1800,
+                                          "cams": {"camera_01": {"status": "ok"}}}],
+            "units": [{"id": f"fuse/{w}", "kind": "fusion", "window": w, "deps": []}]}
+    old = {"version": 1, "unit": f"fuse/{w}", "made": "2026-10-05T10:00:00+00:00", "cameras": {}, "pairs": [],
+           "problems": ["the original's"]}
+    hub = _Hub({"syn2/plan.json": plan, f"syn2/units/fuse/{w}/status.json": {"state": "done"},
+                f"syn2/units/fuse/{w}/acceptance.json": old})
+    with db.session() as s:
+        g = models.Game(slug="syn2", name="syn", environment_id=s.query(models.Environment).first().id)
+        s.add(g)
+        s.flush()
+        run = models.Run(game_id=g.id, kind="process", match="syn2", state="running")
+        s.add(run)
+        s.flush()
+        sync.sync_process(s, g, run, hub)
+        win = s.query(models.Window).filter_by(game_id=g.id).one()
+        assert win.metrics["unit"] == f"fuse/{w}"
+        rr = models.Run(game_id=g.id, kind="rerun", match="syn2", state="running",
+                        params={"plan": {"units": [{"uid": f"fuse/{w}", "kind": "fusion", "window": w}]}})
+        s.add(rr)
+        s.flush()
+        new_uid = f"fuse/{w}@r{rr.id}"
+        hub.files[f"syn2/units/{new_uid}/status.json"] = json.dumps({"state": "done"}).encode()
+        sync.sync_process(s, g, rr, hub)                       # tick 1: done, the file not there yet
+        assert win.metrics["unit"] == f"fuse/{w}"
+        new = dict(old, unit=new_uid, made="2026-10-05T11:00:00+00:00", problems=["the re-run's"])
+        hub.files[f"syn2/units/{new_uid}/acceptance.json"] = json.dumps(new).encode()
+        sync.sync_process(s, g, rr, hub)                       # tick 2: the file landed
+        assert win.metrics["unit"] == new_uid
+        sync.sync_process(s, g, run, hub)                      # the original still active: older never wins
+        assert win.metrics["unit"] == new_uid
+
+
+def test_a_window_done_long_ago_without_numbers_reads_missing_not_waiting():
+    import datetime as dt
+    from types import SimpleNamespace
+    from gsconsole import models
+    from gsconsole.api.games import _judge_window
+    w = SimpleNamespace(metrics=None)
+    late = SimpleNamespace(state="done", ended_at=models.now() - dt.timedelta(seconds=check.MISSING_GRACE_S + 60))
+    fresh = SimpleNamespace(state="done", ended_at=models.now())
+    assert _judge_window(w, late)["state"] == "look" and _judge_window(w, late)["items"][0]["key"] == "missing"
+    assert _judge_window(w, fresh)["state"] == "pending" and _judge_window(w, None)["state"] == "pending"
 
 
 @pytest.mark.parametrize("dry", [True, False])

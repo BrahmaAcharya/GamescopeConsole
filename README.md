@@ -124,10 +124,13 @@ New game has two front doors, **Full game** and **Small clip**; the journey is t
   late 5 min out of sample), your **OK** on its **Check** tab, then the **full game** (the four whistles) cut
   around the sample. A small-clip game is one **clip** run per stretch (1-2 min), shipped on its own fixture as
   "full game". A sample never ships.
-- **Check**: each window's numbers (camera agreement, sway anchor, clock shift, paint check, ground fit, named
-  players), written by its fusion unit as `acceptance.json` and judged against thresholds from the Sep-19 /
-  05-Sep history (provisional), plus the pull command for the by-eye check. The full run refuses a sample made
-  on another calibration, kit colours or frame-lock.
+- **Check**: each window's numbers (sway anchor, clock shift and whether 7a2 measured it, paint check, ground fit,
+  the camera-pair box table, named players), written by its fusion unit as `acceptance.json`. The sway anchor and
+  the clock are graded against thresholds from the Sep-19 / 05-Sep history (provisional); the paint check and the
+  camera-pair table are shown but cannot certify a calibration (the paint check is blind to a map shifted off the
+  pitch outline; the box table counts bodies the other camera never saw), so the by-eye check decides -- the pull
+  command is on the page. A window done 15 minutes without numbers reads "missing". The full run refuses a sample
+  made on another calibration, kit colours or frame-lock.
 
 ## The pipeline side
 

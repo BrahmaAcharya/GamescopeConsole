@@ -81,6 +81,22 @@ new one is created only in an empty database under the given name, with no SSH k
 untouched): c19 18 windows / 92 units / 584 step runs / 34 marks, smp 3 / 17 / 102 -- the local counts exactly.
 Deliveries 'unknown' until the receipts are fetched (the hint now names the environment's bucket).
 
+## 5 Oct: DESIGN (awaiting the user) -- "Analyze small clip" + "Full game"
+
+User asks: two sections; calibration chosen at the game (new, or select existing); no difference except whistles;
+non-GoPro MP4s; a small part of a new game verified first (as Sep-19). Five read-only researchers + five critics +
+a completeness check (no code written). Design page: https://claude.ai/artifact/N8k6Ztz71Xj1SJtVNtbYk6
+Shape: a GAME (fixture: footage, calibration, kits + keepers) holds RUNS = child games (parent_id, role
+sample|full|clip, verdict), one S3 match id each, so every per-match screen stays as is; Marks is the only fork
+(whistles vs start/end). Calibration = a rig manifest (outlines, maps + lens, lines/points, sway_ref, dims +
+baselines) in a non-expiring store; kits/keepers per game; frame-lock per run. GoPro: sample (early 5 on the
+calibration span + late 5) -> Check tab -> "process the rest" (done). Phones (05-Sep = Android chunks, VFR, drops,
+camera_03 30.000 fps, sidecar hub clock unused): one-box "solo" unit per clip, timestamp sync, sidecar as the W seed.
+Found on the way: matches/ expires after 30 days (c19 ~29 Oct); console calibration reuse drops sway_ref (8b
+silently gone) and carries old kits; backfill wipes console-made rows; MinimumCommands.txt visible via /cv.
+NINE QUESTIONS for the user are on the page (next game GoPro or phones; what a small clip is; sample size; gate
+or reminder; kits per opponent; clips to the app; phones -> Drive?; new day = new calibration; keep c19 past 29 Oct).
+
 ## Not yet done / to verify on AWS (the user runs it)
 
 1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.

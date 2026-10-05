@@ -3,8 +3,9 @@
 #
 # Mounts: the CV pipeline checkout (read-only; the console drives that exact code and pushes it to the fleet),
 # the data volume (the database address if not given as CONSOLE_DATABASE_URL, the crop cache), the pulled
-# windows (the review queue reads them), and -- ONLY while sign-in is still the AWS-profile bridge -- ~/.aws
-# read-only. Remove that last mount once Identity Center is on.
+# windows (the review queue reads them), and an .aws folder read-only for the IAM user + MFA sign-in (and the
+# profile bridge): set AWS_DIR to a folder holding ONLY the console user's key, never your own ~/.aws. Not needed
+# with Identity Center. AWS_PROFILE is deliberately not passed: each environment names its own profile.
 services:
   console:
     build: .
@@ -14,12 +15,11 @@ services:
     environment:
       CONSOLE_DATABASE_URL: ${CONSOLE_DATABASE_URL:-}
       CONSOLE_DB_SCHEMA: ${CONSOLE_DB_SCHEMA:-}
-      AWS_PROFILE: ${AWS_PROFILE:-}
     volumes:
       - ${CV_REPO:-D:/Gamescope/CV}:/cv:ro
       - console-data:/data
       - ${PULLS_ROOT:-D:/Gamescope/Cobham-19-Sep/cloud}:/pulls:ro
-      - ${AWS_DIR:-~/.aws}:/home/console/.aws:ro
+      - ${AWS_DIR:-./.aws-console}:/home/console/.aws:ro    # unset = an empty folder, never your own ~/.aws
     restart: unless-stopped
 
   postgres:

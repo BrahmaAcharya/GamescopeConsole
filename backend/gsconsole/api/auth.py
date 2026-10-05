@@ -118,8 +118,9 @@ def mfa_sign_in(body: MfaIn, request: Request, response: Response, s: Session = 
     try:
         src = MfaRoleSource.assume(env.aws_profile, env.role_arn, env.mfa_serial, code, hours, env.region)
         ident = Identity.from_sts(src.session(env.region))
-    except ProfileNotFound:
-        raise HTTPException(403, f"no AWS profile called {env.aws_profile} in the .aws folder the console reads "
+    except ProfileNotFound as e:
+        name = e.kwargs.get("profile", env.aws_profile)        # the profile botocore actually looked for
+        raise HTTPException(403, f"no AWS profile called {name!r} in the .aws folder the console reads "
                                  "(mounted read-only into the container)") from None
     except NoCredentialsError:
         raise HTTPException(403, f"the profile {env.aws_profile} holds no access key") from None

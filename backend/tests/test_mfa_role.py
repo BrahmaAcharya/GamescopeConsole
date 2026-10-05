@@ -54,7 +54,27 @@ def test_refusals_say_why(client, profile):
     _env(client, aws_profile="nope")
     with mock_aws():
         r = client.post("/api/auth/mfa", json={"code": "123456"})
-    assert r.status_code == 403 and "no AWS profile called nope" in r.json()["detail"]
+    assert r.status_code == 403 and "no AWS profile called 'nope'" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("shell_profile", ["gamescope", ""])
+def test_a_shell_profile_is_ignored(monkeypatch, tmp_path, profile, shell_profile):
+    """5 Oct: compose passed the shell's AWS_PROFILE=gamescope; the key-built role session then looked for that
+    profile in a key folder holding only the console user's -- and an EMPTY value fails the same way (profile '')."""
+    from fastapi.testclient import TestClient
+    from gsconsole import db
+    from gsconsole.main import create_app
+    monkeypatch.setenv("CONSOLE_DATABASE_URL", f"sqlite:///{(tmp_path / 'c.db').as_posix()}")
+    monkeypatch.setenv("CONSOLE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AWS_PROFILE", shell_profile)
+    db.reset()
+    db.migrate()
+    with TestClient(create_app(no_sync=True)) as c:
+        _env(c)
+        with mock_aws():
+            r = c.post("/api/auth/mfa", json={"code": "123456"})
+    assert r.status_code == 200, r.text
+    db.reset()
 
 
 def test_wrong_mode_and_bad_settings(client, profile):

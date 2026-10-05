@@ -6,3 +6,4 @@ frontend/dist/
 *.db
 .env
 .pytest_cache/
+.aws-console/

@@ -44,7 +44,20 @@ async def lifespan(app: FastAPI):
         task.cancel()
 
 
+def _drop_shell_profile() -> None:
+    """Every environment names its own profile, and every role / SSO session is built from explicit keys. A shell's
+    AWS_PROFILE (fleet.ps1 sets `gamescope`; compose passed it through) became the profile of those key-built
+    sessions and failed them on a key folder that lacks it -- even empty, botocore looks for a profile named ''
+    (5 Oct, the first IAM user + MFA sign-in). So the console ignores it."""
+    import os
+    for k in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
+        if k in os.environ:
+            log.info("ignoring %s=%r from the environment: each AWS environment names its own profile", k, os.environ[k])
+            os.environ.pop(k)
+
+
 def create_app(*, no_sync: bool = False) -> FastAPI:
+    _drop_shell_profile()
     app = FastAPI(title="Gamescope Console", version=config.VERSION, lifespan=lifespan,
                   docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
     app.state.no_sync = no_sync

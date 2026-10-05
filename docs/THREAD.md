@@ -77,6 +77,10 @@ It ATTACHES the games to the console's environment (the only one, or --env-name)
 (an explicit --pulls-root is the one write); several / unknown / none-without-a-name refuse with what exists; a
 new one is created only in an empty database under the given name, with no SSH key assumed. Tests 40.
 
+5 Oct: c19 + smp + the smokes BACKFILLED INTO RDS by the user (attached to environment `gamescope`, settings
+untouched): c19 18 windows / 92 units / 584 step runs / 34 marks, smp 3 / 17 / 102 -- the local counts exactly.
+Deliveries 'unknown' until the receipts are fetched (the hint now names the environment's bucket).
+
 ## Not yet done / to verify on AWS (the user runs it)
 
 1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.

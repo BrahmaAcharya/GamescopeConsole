@@ -368,9 +368,11 @@ def main(argv=None) -> int:
                   f"{n_steps} step runs, {s.query(models.ReviewMark).filter_by(game_id=g.id).count()} review marks")
     if not a.receipts and fixtures:
         print("\nreceipts not given: the deliveries are recorded as 'unknown'. Fetch them (you run it) and re-run with --receipts:")
+        hub = f"s3://{env.bucket or '<bucket>'}/{env.store_prefix or 'matches'}"     # the environment's own hub
         for mid, hs in fixtures.items():
             for fid in hs.values():
-                print(f"  aws s3 cp s3://<bucket>/matches/{mid}/delivery/receipts_{fid}.json <folder>")
+                print(f"  aws s3 cp {hub}/{mid}/delivery/receipts_{fid}.json <folder>")
+        print("  then the same backfill command + --receipts <folder>")
     return 0
 
 

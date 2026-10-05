@@ -1,4 +1,8 @@
-"""Where a game stands: the journey's stages worked out from the database (never a hand-set flag)."""
+"""Where a game stands: the journey's stages worked out from the database (never a hand-set flag).
+
+Three shapes (the 5 Oct design): a GAME (footage, copy, calibration, kit colours, its runs), a RUN (marks, cut,
+process, check, review, ship), and a game made before runs existed (the original eight stages, unchanged).
+"""
 from __future__ import annotations
 
 from sqlalchemy.orm import Session
@@ -15,7 +19,12 @@ STAGES = [
     ("review", "Review names"),
     ("ship", "Ship"),
 ]
+GAME_STAGES = [("source", "Footage"), ("copy", "Copy footage"), ("calibration", "Calibration"),
+               ("kits", "Kit colours"), ("runs", "Runs")]
+RUN_STAGES = [("marks", "Marks"), ("plan", "Cut"), ("process", "Process"), ("check", "Check"),
+              ("review", "Review names"), ("ship", "Ship")]
 MARKS = ("ko1", "ht", "ko2", "ft")
+RUN_ROLES = ("sample", "full", "clip")
 
 
 def active_marks(s: Session, game: models.Game) -> list[models.PhaseMark]:
@@ -43,7 +52,172 @@ def unit_counts(s: Session, game: models.Game, kinds=("camera", "fusion")) -> di
     return out
 
 
+def _finish(st: dict, order: list) -> dict:
+    stages = [{"key": k, "name": n, **st[k]} for k, n in order]
+    current = next((x["key"] for x in stages if x["state"] in ("now", "warn")),
+                   next((x["key"] for x in stages if x["state"] == "todo"), order[-1][0]))
+    return {"stages": stages, "current": current}
+
+
+def _source_state(src, imported) -> tuple[str, str]:
+    if src and (src.tested_at or imported):
+        return "done", ("Google Drive" if src.kind == "drive" else "S3") + (f" · {len(src.cams or {})} cameras" if src.cams else "")
+    if src:
+        return "now", "connected, not tested yet"
+    return "now", "choose Google Drive or S3"
+
+
+def _calibration_state(cal, imported) -> tuple[str, str]:
+    if imported or (cal and cal.state == "ready"):
+        return "done", "bundle uploaded" if cal else "from the rig"
+    if cal:
+        return "now", {"sample_running": "cutting the calibration clip", "sample_ready": "calibration clip ready to download",
+                       "uploaded": "checking the upload"}.get(cal.state, cal.state)
+    return "todo", "cut a calibration clip, calibrate, upload"
+
+
+def _process_state(units: dict, process_runs: list) -> tuple[str, str]:
+    n = sum(units.values())
+    if n and units.get("done", 0) == n:
+        return "done", f"{n} of {n} units done"
+    if n:
+        bad = units.get("failed", 0)
+        return ("warn" if bad else "now"), f"{units.get('done', 0)} of {n} units done" + (f" · {bad} failed" if bad else "")
+    if process_runs:
+        return "now", "starting"
+    return "todo", "start the fleet"
+
+
 def overview(s: Session, game: models.Game) -> dict:
+    if game.role == "game":
+        return _game_overview(s, game)
+    if game.role in RUN_ROLES:
+        return _run_overview(s, game)
+    return _legacy_overview(s, game)
+
+
+def _game_overview(s: Session, game: models.Game) -> dict:
+    from . import runs as rs
+    src = rs.source_of(s, game)
+    cal = rs.calibration_of(s, game)
+    st: dict[str, dict] = {}
+
+    def put(key, state, what):
+        st[key] = {"state": state, "what": what}
+
+    put("source", *_source_state(src, game.imported))
+    copies = [r for r in s.query(models.Run).filter_by(game_id=game.id, kind="ingest").order_by(models.Run.id)
+              if (r.params or {}).get("mode") == "copy"]
+    if src and src.kind == "s3":
+        put("copy", "done", "read where it is (S3)")
+    elif copies and copies[-1].state == "done":
+        put("copy", "done", "footage copied to S3")
+    elif copies and copies[-1].state == "running":
+        put("copy", "now", (copies[-1].progress or {}).get("stage_name") or "copying")
+    elif copies and copies[-1].state == "failed":
+        put("copy", "warn", "the copy failed -- see the log")
+    else:
+        put("copy", "todo", "optional: copy the originals to S3 first")
+    put("calibration", *_calibration_state(cal, game.imported))
+    has_kits_file = bool(cal and any((f.get("path") or "").replace("\\", "/").endswith("calib/kits.json")
+                                     for f in (cal.files or [])))
+    if game.kits:
+        put("kits", "done", "set for this opponent" + (f" · {len(game.keepers)} keeper rule(s)" if game.keepers else ""))
+    elif has_kits_file:
+        put("kits", "done", "measured on the calibration clip")
+    else:
+        put("kits", "todo", "this opponent's kit colours")
+    children = rs.runs_of(s, game)
+    if game.kind == "clip":
+        clips = [r for r in children if r.role == "clip"]
+        done = sum(1 for r in clips if _run_overview(s, r)["stages"][2]["state"] == "done")
+        put("runs", "done" if clips and done == len(clips) else ("now" if clips else "todo"),
+            f"{done} of {len(clips)} clips processed" if clips else "add a clip")
+    else:
+        samples = [r for r in children if r.role == "sample"]
+        full = next((r for r in children if r.role == "full"), None)
+        ok = rs.sample_ok(s, game)
+        if full:
+            fs = _run_overview(s, full)["stages"][2]
+            put("runs", "done" if fs["state"] == "done" else "now", "full game: " + fs["what"])
+        elif ok:
+            put("runs", "now", "sample OK -- process the rest")
+        elif samples:
+            v = (samples[-1].verdict or {}).get("state")
+            put("runs", "warn" if v == "no_go" else "now", "sample marked no-go" if v == "no_go" else "sample: check it, then OK")
+        else:
+            put("runs", "todo", "start with the 5 + 5 sample")
+    out = _finish(st, GAME_STAGES)
+    out["runs"] = [{"slug": r.slug, "name": r.name, "role": r.role, "verdict": r.verdict,
+                    "stage": _run_overview(s, r)["current"]} for r in children]
+    return out
+
+
+def _run_overview(s: Session, game: models.Game) -> dict:
+    from . import check
+    marks = active_marks(s, game)
+    runs = s.query(models.Run).filter_by(game_id=game.id).order_by(models.Run.id).all()
+    ingest = [r for r in runs if r.kind == "ingest"]
+    process = [r for r in runs if r.kind in ("process", "rerun")]
+    units = unit_counts(s, game)
+    deliveries = s.query(models.Delivery).filter_by(game_id=game.id).all()
+    marks_n = s.query(models.ReviewMark).filter_by(game_id=game.id, superseded=False).count()
+    st: dict[str, dict] = {}
+
+    def put(key, state, what):
+        st[key] = {"state": state, "what": what}
+
+    if game.role == "full":
+        whistles = {m.mark for m in marks if m.mark in MARKS}
+        put("marks", "done" if marks_complete(marks) else "now",
+            "the four whistles" if marks_complete(marks) else f"{len(whistles)} of 4 whistles")
+    else:
+        n = sum(1 for m in marks if m.mark in ("r1s", "r2s"))
+        put("marks", "done" if n else "now", f"{n} stretch{'es' if n != 1 else ''}" if n else "mark the stretch")
+    last = ingest[-1] if ingest else None
+    if game.plan:
+        put("plan", "done", f"{len(game.plan.get('windows', []))} windows cut")
+    elif last and last.state == "running":
+        put("plan", "now", (last.progress or {}).get("stage_name") or "cutting")
+    elif last and last.state == "failed":
+        put("plan", "warn", "the cut failed -- see the log")
+    else:
+        put("plan", "todo", "cut after the marks")
+    put("process", *_process_state(units, process))
+    wins = s.query(models.Window).filter_by(game_id=game.id, match=game.slug).all()
+    judged = [check.judge(w.metrics) for w in wins]
+    have = [j for j in judged if j["state"] != "pending"]
+    v = (game.verdict or {}).get("state")
+    if v == "ok":
+        put("check", "done", "OK given")
+    elif v == "no_go":
+        put("check", "warn", "marked no-go")
+    elif have:
+        bad = sum(1 for j in have if j["state"] in ("look", "fail"))
+        put("check", "now", f"{len(have)} of {len(wins)} windows checked" + (f" · {bad} to look at" if bad else ""))
+    else:
+        put("check", "todo", "after processing")
+    proc_done = st["process"]["state"] == "done"
+    put("review", "now" if proc_done else "todo", f"{marks_n} marks" if marks_n else ("queue ready" if proc_done else "after processing"))
+    if game.role == "sample":
+        put("ship", "done", "a sample never ships")
+    else:
+        halves = sorted({w.get("half", "")[:2] for w in (game.plan or {}).get("windows", []) if w.get("half")})
+        shipped = {d.half for d in deliveries if d.state == "done"}
+        what = "clip" if game.role == "clip" else "halves"
+        if halves and set(halves) <= shipped:
+            put("ship", "done", "in the app" if game.role == "clip" else f"{len(shipped)} halves in the app")
+        elif deliveries:
+            un = [d for d in deliveries if d.state in ("unconfirmed", "partial")]
+            put("ship", "warn" if un else "now", f"{len(shipped)} of {len(halves) or '?'} {what} shipped" + (" · unconfirmed" if un else ""))
+        else:
+            put("ship", "todo", "after review")
+    out = _finish(st, RUN_STAGES)
+    out.update(units=units, runs=len(runs), review_marks=marks_n)
+    return out
+
+
+def _legacy_overview(s: Session, game: models.Game) -> dict:
     src = s.query(models.Source).filter_by(game_id=game.id, active=True).order_by(models.Source.id.desc()).first()
     marks = active_marks(s, game)
     cal = s.query(models.Calibration).filter_by(game_id=game.id, active=True).order_by(models.Calibration.id.desc()).first()
@@ -51,7 +225,6 @@ def overview(s: Session, game: models.Game) -> dict:
     ingest = [r for r in runs if r.kind == "ingest"]
     process = [r for r in runs if r.kind in ("process", "rerun")]
     units = unit_counts(s, game)
-    n_units = sum(units.values())
     deliveries = s.query(models.Delivery).filter_by(game_id=game.id).all()
     marks_n = s.query(models.ReviewMark).filter_by(game_id=game.id, superseded=False).count()
 
@@ -61,12 +234,7 @@ def overview(s: Session, game: models.Game) -> dict:
         st[key] = {"state": state, "what": what}
 
     imported = game.imported
-    if src and (src.tested_at or imported):
-        put("source", "done", ("Google Drive" if src.kind == "drive" else "S3") + (f" · {len(src.cams or {})} cameras" if src.cams else ""))
-    elif src:
-        put("source", "now", "connected, not tested yet")
-    else:
-        put("source", "now", "choose Google Drive or S3")
+    put("source", *_source_state(src, imported))
 
     cam = marks_complete(marks)
     if cam or (imported and game.plan):
@@ -84,13 +252,7 @@ def overview(s: Session, game: models.Game) -> dict:
     else:
         put("copy", "todo", "waiting for the source and marks")
 
-    if imported or (cal and cal.state == "ready"):
-        put("calibration", "done", "bundle uploaded" if cal else "from the rig")
-    elif cal:
-        put("calibration", "now", {"sample_running": "cutting the sample", "sample_ready": "sample ready to download",
-                                   "uploaded": "checking the upload"}.get(cal.state, cal.state))
-    else:
-        put("calibration", "todo", "cut a sample, calibrate, upload")
+    put("calibration", *_calibration_state(cal, imported))
 
     if game.plan:
         w = len(game.plan.get("windows", []))
@@ -98,15 +260,7 @@ def overview(s: Session, game: models.Game) -> dict:
     else:
         put("plan", "todo", "plan and cut after calibration")
 
-    if n_units and units.get("done", 0) == n_units:
-        put("process", "done", f"{n_units} of {n_units} units done")
-    elif n_units:
-        bad = units.get("failed", 0)
-        put("process", "warn" if bad else "now", f"{units.get('done', 0)} of {n_units} units done" + (f" · {bad} failed" if bad else ""))
-    elif process:
-        put("process", "now", "starting")
-    else:
-        put("process", "todo", "start the fleet")
+    put("process", *_process_state(units, process))
 
     proc_done = st["process"]["state"] == "done"
     put("review", "now" if proc_done else "todo", f"{marks_n} marks" if marks_n else ("queue ready" if proc_done else "after processing"))
@@ -121,10 +275,9 @@ def overview(s: Session, game: models.Game) -> dict:
     else:
         put("ship", "todo", "after review")
 
-    stages = [{"key": k, "name": n, **st[k]} for k, n in STAGES]
-    current = next((x["key"] for x in stages if x["state"] in ("now", "warn")),
-                   next((x["key"] for x in stages if x["state"] == "todo"), "ship"))
-    return {"stages": stages, "current": current, "units": units, "runs": len(runs), "review_marks": marks_n}
+    out = _finish(st, STAGES)
+    out.update(units=units, runs=len(runs), review_marks=marks_n)
+    return out
 
 
 def public_game(g: models.Game) -> dict:

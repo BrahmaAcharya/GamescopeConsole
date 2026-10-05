@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from .. import db, models
 from ..auth import COOKIE, STORE
 from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
+from ..services import runs
 from ..services import sources as src
 
 router = APIRouter(tags=["sources"])
@@ -46,7 +47,7 @@ def _public(row: models.Source | None, s: Session) -> dict | None:
 
 @router.get("/api/games/{slug}/source")
 def get_source(slug: str, _=Depends(require_session), s: Session = Depends(get_db)):
-    g = game_by_slug(s, slug)
+    g = runs.source_holder(s, game_by_slug(s, slug))
     row = s.query(models.Source).filter_by(game_id=g.id, active=True).order_by(models.Source.id.desc()).first()
     history = [models.as_dict(r) for r in s.query(models.Source).filter_by(game_id=g.id).order_by(models.Source.id.desc())]
     return {"source": _public(row, s), "history": history}
@@ -59,7 +60,7 @@ class SaIn(BaseModel):
 
 @router.post("/api/games/{slug}/source/drive/service-account")
 def drive_sa(slug: str, body: SaIn, cs=Depends(require_session), s: Session = Depends(get_db)):
-    g = game_by_slug(s, slug)
+    g = runs.source_holder(s, game_by_slug(s, slug))
     env = environment_for(s, g.environment_id)
     try:
         fid = src.folder_id(body.folder)
@@ -92,7 +93,7 @@ class LegacyIn(BaseModel):
 @router.post("/api/games/{slug}/source/drive/legacy")
 def drive_legacy(slug: str, body: LegacyIn, cs=Depends(require_session), s: Session = Depends(get_db)):
     """Today's Drive token (SSM /gamescope/rclone-conf). The console cannot test it -- it never reads a secret."""
-    g = game_by_slug(s, slug)
+    g = runs.source_holder(s, game_by_slug(s, slug))
     try:
         fid = src.folder_id(body.folder)
     except ValueError as e:
@@ -116,7 +117,7 @@ class OAuthIn(BaseModel):
 
 @router.post("/api/games/{slug}/source/drive/oauth/start")
 def drive_oauth_start(slug: str, body: OAuthIn, request: Request, cs=Depends(require_session), s: Session = Depends(get_db)):
-    g = game_by_slug(s, slug)
+    g = runs.source_holder(s, game_by_slug(s, slug))
     try:
         fid = src.folder_id(body.folder)
     except ValueError as e:
@@ -174,7 +175,7 @@ class S3In(BaseModel):
 
 @router.post("/api/games/{slug}/source/s3")
 def s3_source(slug: str, body: S3In, cs=Depends(require_session), s: Session = Depends(get_db)):
-    g = game_by_slug(s, slug)
+    g = runs.source_holder(s, game_by_slug(s, slug))
     env = environment_for(s, g.environment_id)
     region = body.region or env.region
     keys = {"access_key_id": body.access_key_id, "secret_access_key": body.secret_access_key} if body.mode == "keys" else None
@@ -207,7 +208,7 @@ def s3_source(slug: str, body: S3In, cs=Depends(require_session), s: Session = D
 
 @router.get("/api/games/{slug}/source/s3/role-template")
 def role_template(slug: str, bucket: str, prefix: str = "", cs=Depends(require_session), s: Session = Depends(get_db)):
-    g = game_by_slug(s, slug)
+    g = runs.source_holder(s, game_by_slug(s, slug))
     ext = f"gamescope-{g.slug}-{pysecrets.token_hex(6)}"
     return {"external_id": ext, "trust_policy": src.trust_policy(cs.identity.account, ext),
             "permissions_policy": src.read_policy(bucket, prefix)}
@@ -221,7 +222,7 @@ class DestIn(BaseModel):
 
 @router.put("/api/games/{slug}/source/destination")
 def destination(slug: str, body: DestIn, cs=Depends(require_session), s: Session = Depends(get_db)):
-    g = game_by_slug(s, slug)
+    g = runs.source_holder(s, game_by_slug(s, slug))
     row = s.query(models.Source).filter_by(game_id=g.id, active=True).order_by(models.Source.id.desc()).first()
     if not row:
         raise HTTPException(409, "connect a source first")
@@ -239,7 +240,7 @@ class CamsIn(BaseModel):
 @router.put("/api/games/{slug}/source/cameras")
 def cameras(slug: str, body: CamsIn, cs=Depends(require_session), s: Session = Depends(get_db)):
     """Confirm or correct which folder is which camera."""
-    g = game_by_slug(s, slug)
+    g = runs.source_holder(s, game_by_slug(s, slug))
     row = s.query(models.Source).filter_by(game_id=g.id, active=True).order_by(models.Source.id.desc()).first()
     if not row:
         raise HTTPException(409, "connect a source first")

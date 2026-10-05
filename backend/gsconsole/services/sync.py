@@ -148,6 +148,11 @@ def sync_process(s: Session, game: models.Game, run: models.Run, store, *, marke
         if state == "done" and pu["kind"] == "data":
             done = _json(store, k_unit(run.match, uid, "done.json")) or {}
             row.zip_key = done.get("zip") or row.zip_key
+        win = windows.get(pu.get("window")) if pu["kind"] == "fusion" else None
+        if win is not None and state == "done" and (win.metrics is None or prev_state != state or force_logs):
+            acc = _json(store, k_unit(run.match, uid, "acceptance.json"))      # the Check's numbers (fusion units)
+            if acc:
+                win.metrics = acc
         need_log = state == "running" or force_logs or (state in ("done", "failed") and prev_state != state)
         if need_log and st:
             text = (store.get_bytes(k_unit(run.match, uid, "log.txt")) or b"").decode("utf-8", "replace")

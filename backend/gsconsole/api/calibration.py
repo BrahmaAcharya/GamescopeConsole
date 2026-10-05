@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .. import cv, models
 from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
 from ..services import calibration as calsvc
-from ..services import fleet, journey, matchcfg
+from ..services import fleet, journey, matchcfg, runs
 
 router = APIRouter(tags=["calibration"])
 FPS = 30000 / 1001
@@ -32,11 +32,14 @@ def _view(cal: models.Calibration | None) -> dict | None:
 
 @router.get("/api/games/{slug}/calibration")
 def get_cal(slug: str, _=Depends(require_session), s: Session = Depends(get_db)):
-    g = game_by_slug(s, slug)
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
     cal = _active(s, g)
-    others = [{"slug": x.slug, "name": x.name, "venue": x.venue}
-              for x in s.query(models.Game).filter(models.Game.id != g.id, models.Game.archived.is_(False))
-              if _active(s, x) and _active(s, x).state == "ready"]
+    others = []
+    for x in s.query(models.Game).filter(models.Game.id != g.id, models.Game.archived.is_(False)).order_by(models.Game.id.desc()):
+        xc = _active(s, x)
+        if xc and xc.state == "ready":
+            others.append({"slug": x.slug, "name": x.name, "venue": x.venue, "played_on": x.played_on.isoformat() if x.played_on else None,
+                           "fitted_on": (xc.sample or {}).get("clip"), "kept": bool(xc.library_key)})
     return {"calibration": _view(cal), "clip": calsvc.sample_name(g.slug), "reuse_candidates": others,
             "history": [models.as_dict(c) for c in s.query(models.Calibration).filter_by(game_id=g.id).order_by(models.Calibration.id.desc())]}
 
@@ -50,16 +53,17 @@ class SampleIn(BaseModel):
 
 @router.post("/api/games/{slug}/calibration/sample")
 def cut_sample(slug: str, body: SampleIn, cs=Depends(require_session), s: Session = Depends(get_db)):
-    g = game_by_slug(s, slug)
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
     env = environment_for(s, g.environment_id)
-    src = s.query(models.Source).filter_by(game_id=g.id, active=True).order_by(models.Source.id.desc()).first()
+    src = runs.source_of(s, g)
     if not src:
         raise HTTPException(409, "connect a footage source first")
     kos = {m.camera: m for m in journey.active_marks(s, g) if m.mark == "ko1"}
     cams = sorted((src.cams or {}).keys())
     missing = [c for c in cams if c not in kos]
     if missing:
-        raise HTTPException(409, "mark the first kick-off on every camera (it gives the sample's coarse clock): missing "
+        raise HTTPException(409, "mark one shared moment on every camera, e.g. the first kick-off (it gives the "
+                                 "calibration clip's coarse clock): missing "
                                  + ", ".join(missing))
     try:
         offset = matchcfg.parse_time(body.after_kickoff)
@@ -104,7 +108,7 @@ def _source_block(s: Session, g: models.Game, src: models.Source) -> dict:
 @router.get("/api/games/{slug}/calibration/download")
 def download(slug: str, cs=Depends(require_session), s: Session = Depends(get_db)):
     """Presigned links to every camera's sample + a PowerShell script that lays the folder out."""
-    g = game_by_slug(s, slug)
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
     env = environment_for(s, g.environment_id)
     cal = _active(s, g)
     if not cal or cal.state not in ("sample_ready", "uploaded", "ready"):
@@ -132,7 +136,7 @@ def download(slug: str, cs=Depends(require_session), s: Session = Depends(get_db
 @router.get("/api/games/{slug}/calibration/setup.zip")
 def setup_zip(slug: str, folder: str = r"D:\Gamescope\calibration", length: float | None = None, width: float | None = None,
               cs=Depends(require_session), s: Session = Depends(get_db)):
-    g = game_by_slug(s, slug)
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
     env = environment_for(s, g.environment_id)
     cal = _active(s, g)
     if not cal or not cal.sample:
@@ -189,7 +193,7 @@ def _bundle_bytes(env: models.Environment, cs, cal: models.Calibration) -> bytes
 def keep(slug: str, cs=Depends(require_session), s: Session = Depends(get_db)):
     """Copy the ready calibration's bundle into the library (rigs/, never expires) -- for calibrations made before the
     library existed, e.g. c19's, whose only copy sits under matches/ and expires with the match."""
-    g = game_by_slug(s, slug)
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
     env = environment_for(s, g.environment_id)
     cal = _active(s, g)
     if not cal or cal.state != "ready" or not cal.bundle_key or not cal.bundle_hash:
@@ -214,7 +218,7 @@ def keep(slug: str, cs=Depends(require_session), s: Session = Depends(get_db)):
 async def upload(slug: str, paths: str = Form(...), files: list[UploadFile] = File(...), cs=Depends(require_session),
                  s: Session = Depends(get_db)):
     """rig.json + calib/** from the calibrated folder (the page filters the folder to these before sending)."""
-    g = game_by_slug(s, slug)
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
     env = environment_for(s, g.environment_id)
     cal = _active(s, g)
     if not cal:

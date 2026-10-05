@@ -134,6 +134,15 @@ class Game(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     imported: Mapped[bool] = mapped_column(Boolean, default=False)          # backfilled from a past run
+    # A GAME holds RUNS (5 Oct design): the game owns footage, calibration and kits; each run is its own S3 match.
+    # role: 'game' (a parent made by New game) | 'sample' | 'full' | 'clip' (a run, parent_id set) | NULL (a game
+    # made before runs existed: it is its own footage, calibration and run, exactly as before).
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("game.id"), index=True)
+    role: Mapped[str | None] = mapped_column(String(16))
+    kind: Mapped[str | None] = mapped_column(String(8))                     # on a 'game': full | clip (the section)
+    kits: Mapped[dict | None] = mapped_column(JSONT)                        # on a 'game': this opponent's kits.json
+    keepers: Mapped[list | None] = mapped_column(JSONT)                     # on a 'game': era-chain keeper specs
+    verdict: Mapped[dict | None] = mapped_column(JSONT)                     # on a run: {state ok|no_go, by, at, note, numbers}
     created_at: Mapped[dt.datetime] = TS(default=now)
     created_by: Mapped[str | None] = mapped_column(String(300))
     updated_at: Mapped[dt.datetime] = TS(default=now, onupdate=now)
@@ -254,6 +263,7 @@ class Window(Base):
     ref_start: Mapped[int] = mapped_column(Integer)
     frames: Mapped[int] = mapped_column(Integer)
     cams: Mapped[list | None] = mapped_column(JSONT)
+    metrics: Mapped[dict | None] = mapped_column(JSONT)                     # the fusion unit's acceptance.json
     __table_args__ = (UniqueConstraint("game_id", "match", "name"),)
 
 

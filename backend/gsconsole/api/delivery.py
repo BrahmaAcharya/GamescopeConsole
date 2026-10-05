@@ -111,15 +111,21 @@ class UploadIn(BaseModel):
 def upload(slug: str, body: UploadIn, cs=Depends(require_session), s: Session = Depends(get_db)):
     g = game_by_slug(s, slug)
     env = environment_for(s, g.environment_id)
+    if g.role == "sample":
+        raise HTTPException(409, "a sample never ships -- it is the check before the full game")
     if not UUID.match(body.fixture_id.strip()):
         raise HTTPException(400, "the fixture id is the match uuid from the app's fixture page (Copy ID)")
     if not re.fullmatch(r"h\d+", body.half):
         raise HTTPException(400, "half is h1 or h2")
+    if g.role == "clip" and body.half != "h1":
+        raise HTTPException(400, "a clip ships as one dataset (h1) on its own fixture, as a full game")
     fid = body.fixture_id.strip().lower()
-    other = s.query(models.Delivery).filter(models.Delivery.game_id == g.id, models.Delivery.fixture_id == fid,
-                                            models.Delivery.half != body.half).first()
+    other = s.query(models.Delivery).filter(models.Delivery.fixture_id == fid,
+                                            ~((models.Delivery.game_id == g.id) & (models.Delivery.half == body.half))).first()
     if other:
-        raise HTTPException(409, f"that fixture already holds {other.half}: the app keeps one dataset per fixture")
+        held = s.get(models.Game, other.game_id)
+        raise HTTPException(409, f"that fixture already holds {held.slug if held else '?'} {other.half}: "
+                                 "the app keeps one dataset per fixture")
     sess = cs.aws(env.region)
     hub = hub_view(cv.hub_store(env, sess), g.slug)
     if not hub["zips"].get(body.half):

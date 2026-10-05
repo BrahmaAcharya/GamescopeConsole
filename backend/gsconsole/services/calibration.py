@@ -8,6 +8,7 @@ paths, bundles it exactly as match_worker.bundle does, and writes the frame-lock
 """
 from __future__ import annotations
 
+import io
 import json
 import shutil
 from pathlib import Path
@@ -130,6 +131,46 @@ def is_rig_file(name: str) -> bool:
     if len(parts) == 2:
         return parts[1] in RIG_TOP_FILES
     return len(parts) == 3 and parts[2] in RIG_CAMERA_FILES
+
+
+def compose_bundle(tar_path: Path, digest: str, kits: dict | None, keepers: list) -> tuple[Path, str]:
+    """The box bundle of one run = the calibration bundle + this game's kit colours and keeper specs.
+
+    Same layout and hash recipe as match_worker.make_rig_bundle (calib/** + rig.template.json, mtimes kept --
+    preflight's freshness runs on them). kits.json is stamped one second newer than every pitch outline, so the
+    kits step (its only input is roi.json) reads OK and is never re-measured on a box. No kits and no keepers =
+    the calibration bundle unchanged."""
+    import hashlib
+    import tarfile
+    if kits is None and not keepers:
+        return tar_path, digest
+    files: dict[str, tuple[bytes, float]] = {}
+    with tarfile.open(tar_path) as t:
+        for m in t.getmembers():
+            if m.isfile():
+                files[m.name] = (t.extractfile(m).read(), m.mtime)
+    rig = json.loads(files["rig.template.json"][0])
+    if keepers:
+        rig["era_chain_keepers"] = list(keepers)
+    if kits is not None:
+        roi = [mt for n, (_, mt) in files.items() if n.startswith("calib/") and n.endswith("/roi.json")]
+        old = files.get("calib/kits.json", (b"", 0))[1]
+        files["calib/kits.json"] = (json.dumps(kits, indent=2).encode(), max(roi + [old]) + 1)
+    calib = sorted(n for n in files if n.startswith("calib/"))
+    h = hashlib.sha256(json.dumps(rig, sort_keys=True).encode())
+    for n in calib:
+        h.update(n[len("calib/"):].encode())
+        h.update(files[n][0])
+    new = h.hexdigest()[:12]
+    out = tar_path.parent / f"rig-{new}.tar"
+    tmpl = json.dumps(rig, indent=2).encode()
+    with tarfile.open(out, "w") as t:
+        for n in calib + ["rig.template.json"]:
+            data, mtime = (tmpl, files["rig.template.json"][1]) if n == "rig.template.json" else files[n]
+            ti = tarfile.TarInfo(n)
+            ti.size, ti.mtime, ti.mode = len(data), mtime, 0o644
+            t.addfile(ti, io.BytesIO(data))
+    return out, new
 
 
 LIBRARY_PREFIX = "rigs"          # bucket root, outside matches/: fleet.ps1's 30-day expiry rule covers matches/ only

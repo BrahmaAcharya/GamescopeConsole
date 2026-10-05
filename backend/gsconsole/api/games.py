@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import models
 from ..deps import audit, environment_for, game_by_slug, get_db, require_session
-from ..services import journey
+from ..services import check, journey, runs
 
 router = APIRouter(prefix="/api/games", tags=["games"])
 SLUG = re.compile(r"[a-z][a-z0-9]{1,11}")
@@ -19,6 +19,7 @@ SLUG = re.compile(r"[a-z][a-z0-9]{1,11}")
 class GameIn(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     slug: str
+    kind: str | None = None             # full | clip -- a game holding runs (the New game buttons)
     played_on: dt.date | None = None
     venue: str | None = None
     home_team: str | None = None
@@ -33,22 +34,25 @@ def list_games(include_archived: bool = False, _=Depends(require_session), s: Se
     if not include_archived:
         q = q.filter(models.Game.archived.is_(False))
     out = []
-    for g in q.order_by(models.Game.played_on.desc().nullslast(), models.Game.id.desc()):
-        ov = journey.overview(s, g)
-        out.append({**journey.public_game(g), "overview": ov})
+    for g in q.filter(models.Game.parent_id.is_(None)).order_by(models.Game.played_on.desc().nullslast(), models.Game.id.desc()):
+        row = {**journey.public_game(g), "overview": journey.overview(s, g)}
+        if runs.is_game(g):
+            row["runs"] = [{**journey.public_game(r), "overview": journey.overview(s, r)} for r in runs.runs_of(s, g)]
+        out.append(row)
     return out
 
 
 @router.get("/suggest-slug")
-def suggest_slug(name: str, _=Depends(require_session), s: Session = Depends(get_db)):
+def suggest_slug(name: str, kind: str | None = None, _=Depends(require_session), s: Session = Depends(get_db)):
     words = re.findall(r"[a-z]+|\d+", name.lower())
     base = (words[0][:3] if words else "g") + "".join(w for w in words[1:] if w.isdigit())[:4]
     base = re.sub(r"[^a-z0-9]", "", base) or "game"
     if not base[0].isalpha():
         base = "g" + base
-    cand, i = base[:12], 2
+    most = 9 if kind else 12                # a game holding runs leaves room for the run suffix (s1, f, c12)
+    cand, i = base[:most], 2
     while s.query(models.Game).filter_by(slug=cand).first():
-        cand = f"{base[:10]}{i}"
+        cand = f"{base[:most - 2]}{i}"
         i += 1
     return {"slug": cand}
 
@@ -59,9 +63,13 @@ def create_game(body: GameIn, cs=Depends(require_session), s: Session = Depends(
         raise HTTPException(400, "the short id is 2-12 lowercase letters and digits, starting with a letter (it names S3 keys)")
     if s.query(models.Game).filter_by(slug=body.slug).first():
         raise HTTPException(409, f"a game with the short id {body.slug} exists")
+    if body.kind not in (None, "full", "clip"):
+        raise HTTPException(400, "kind is full or clip")
+    if body.kind and len(body.slug) > 9:
+        raise HTTPException(400, "a game's short id is at most 9 characters (its runs add a suffix)")
     env = environment_for(s, body.environment_id or cs.environment_id)
-    g = models.Game(**body.model_dump(exclude={"environment_id"}), environment_id=env.id, created_by=cs.identity.arn,
-                    stage="source")
+    g = models.Game(**body.model_dump(exclude={"environment_id", "kind"}), environment_id=env.id, created_by=cs.identity.arn,
+                    stage="source", kind=body.kind, role="game" if body.kind else None)
     s.add(g)
     s.flush()
     audit(s, cs, "game.create", entity="game", entity_id=g.id, game_id=g.id, details=body.model_dump(mode="json"))
@@ -72,10 +80,14 @@ def create_game(body: GameIn, cs=Depends(require_session), s: Session = Depends(
 def get_game(slug: str, _=Depends(require_session), s: Session = Depends(get_db)):
     g = game_by_slug(s, slug)
     env = s.get(models.Environment, g.environment_id) if g.environment_id else None
-    src = s.query(models.Source).filter_by(game_id=g.id, active=True).order_by(models.Source.id.desc()).first()
+    src = runs.source_of(s, g)
+    p = runs.parent(s, g)
     return {**journey.public_game(g), "overview": journey.overview(s, g),
             "environment": {"id": env.id, "name": env.name, "region": env.region, "bucket": env.bucket} if env else None,
-            "source": models.as_dict(src) if src else None}
+            "source": models.as_dict(src) if src else None,
+            "parent": {"slug": p.slug, "name": p.name, "kind": p.kind} if p else None,
+            "runs": [{**journey.public_game(r), "overview": journey.overview(s, r)} for r in runs.runs_of(s, g)]
+            if runs.is_game(g) else []}
 
 
 class GamePatch(BaseModel):
@@ -109,3 +121,138 @@ def activity(slug: str, limit: int = 200, _=Depends(require_session), s: Session
     g = game_by_slug(s, slug)
     rows = (s.query(models.AuditLog).filter_by(game_id=g.id).order_by(models.AuditLog.id.desc()).limit(min(limit, 1000)))
     return [models.as_dict(r) for r in rows]
+
+
+# -- runs of a game ---------------------------------------------------------------------------
+
+class RunIn(BaseModel):
+    role: str                           # sample | full | clip
+    name: str | None = None
+
+
+@router.post("/{slug}/runs")
+def create_run(slug: str, body: RunIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """A run of a game: the 5 + 5 SAMPLE, the FULL game cut around the OK'd sample, or a CLIP."""
+    g = game_by_slug(s, slug)
+    if not runs.is_game(g):
+        raise HTTPException(409, "runs belong to a game made with New game")
+    allowed = ("clip",) if g.kind == "clip" else ("sample", "full")
+    if body.role not in allowed:
+        raise HTTPException(400, f"a {'small-clip' if g.kind == 'clip' else 'full'} game takes " + " or ".join(allowed) + " runs")
+    done = None
+    if body.role == "full":
+        if runs.runs_of(s, g, "full"):
+            raise HTTPException(409, "this game already has its full run")
+        ok = runs.sample_ok(s, g)
+        if not ok:
+            raise HTTPException(409, "the full game waits for your OK on the sample (its Check tab)")
+        done = [ok.slug]
+    try:
+        child_slug = runs.next_run_slug(s, g, body.role)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    n = len(runs.runs_of(s, g, body.role)) + 1
+    default = {"sample": f"Sample {n}", "full": "Full game", "clip": f"Clip {n}"}[body.role]
+    r = models.Game(slug=child_slug, name=(body.name or default)[:160], environment_id=g.environment_id,
+                    played_on=g.played_on, venue=g.venue, home_team=g.home_team, away_team=g.away_team,
+                    parent_id=g.id, role=body.role, done_matches=done, stage="marks", created_by=cs.identity.arn)
+    s.add(r)
+    s.flush()
+    audit(s, cs, "game.run_create", entity="game", entity_id=r.id, game_id=g.id,
+          details={"run": child_slug, "role": body.role, "done": done})
+    return {**journey.public_game(r), "overview": journey.overview(s, r)}
+
+
+# -- kit colours + keepers (a game's opponent) ------------------------------------------------
+
+KEEPER_RE = re.compile(r"[a-z]+:[A-Za-z0-9#]+:[1-9]")
+
+
+class KitsIn(BaseModel):
+    kits: dict | None = None            # kits.json as suggest_kits writes it (hue_ranges per label)
+    keepers: list[str] = []             # era-chain keeper specs, TEAM:NAME:BODIES (e.g. yellow:1:2)
+
+
+def _check_kits(kits: dict) -> list[str]:
+    hr = kits.get("hue_ranges")
+    if not isinstance(hr, dict) or not hr:
+        return ["kits.json needs a hue_ranges block (labels such as blue / yellow / keeper)"]
+    probs = []
+    for label, v in hr.items():
+        bands = v.get("hue") if isinstance(v, dict) else v
+        if not isinstance(bands, list) or not bands:
+            probs.append(f"{label}: no hue bands")
+            continue
+        for b in bands:
+            if not (isinstance(b, list) and len(b) == 2 and all(isinstance(x, (int, float)) and 0 <= x <= 180 for x in b)):
+                probs.append(f"{label}: a hue band is [low, high] within 0-180 (got {b!r})")
+    return probs
+
+
+def _kits_view(s: Session, g: models.Game) -> dict:
+    cal = runs.calibration_of(s, g, ready=True)
+    measured = bool(cal and any((f.get("path") or "").replace(chr(92), "/").endswith("calib/kits.json") for f in (cal.files or [])))
+    return {"game": g.slug, "kits": g.kits, "keepers": g.keepers or [], "hash": runs.kits_hash(g.kits, g.keepers or []),
+            "measured_on_calibration": measured}
+
+
+@router.get("/{slug}/kits")
+def get_kits(slug: str, _=Depends(require_session), s: Session = Depends(get_db)):
+    return _kits_view(s, runs.home(s, game_by_slug(s, slug)))
+
+
+@router.put("/{slug}/kits")
+def put_kits(slug: str, body: KitsIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """This game's opponent: the kit colours (a kits.json, e.g. suggest_kits --write on the calibration clip, checked on
+    its contact sheet) and the keeper rules. They go into every run's bundle at launch."""
+    g = runs.home(s, game_by_slug(s, slug))
+    probs = _check_kits(body.kits) if body.kits is not None else []
+    probs += [f"{k!r}: a keeper rule is TEAM:NAME:BODIES, e.g. yellow:1:2" for k in body.keepers if not KEEPER_RE.fullmatch(k)]
+    if probs:
+        raise HTTPException(400, "; ".join(probs))
+    g.kits, g.keepers = body.kits, list(body.keepers)
+    audit(s, cs, "game.kits", entity="game", entity_id=g.id, game_id=g.id,
+          details={"labels": sorted((body.kits or {}).get("hue_ranges", {})), "keepers": body.keepers,
+                   "hash": runs.kits_hash(g.kits, g.keepers)})
+    return _kits_view(s, g)
+
+
+# -- the Check + the verdict ------------------------------------------------------------------
+
+def _check_view(s: Session, g: models.Game) -> dict:
+    wins = s.query(models.Window).filter_by(game_id=g.id, match=g.slug).order_by(models.Window.idx).all()
+    units = {(u.window, u.kind): u.state for u in s.query(models.Unit).join(models.Run, models.Run.id == models.Unit.run_id)
+             .filter(models.Unit.game_id == g.id, models.Run.match == g.slug, models.Run.kind == "process")}
+    rows = [{"window": w.name, "half": w.half, "fusion": units.get((w.name, "fusion")), "metrics": w.metrics,
+             **check.judge(w.metrics)} for w in wins]
+    done = bool(rows) and all(r["fusion"] == "done" for r in rows)
+    return {"windows": rows, "verdict": g.verdict, "thresholds": check.THRESHOLDS, "role": g.role,
+            "all_processed": done, "gate": g.role == "sample"}
+
+
+@router.get("/{slug}/check")
+def get_check(slug: str, _=Depends(require_session), s: Session = Depends(get_db)):
+    return _check_view(s, game_by_slug(s, slug))
+
+
+class VerdictIn(BaseModel):
+    state: str                          # ok | no_go
+    note: str | None = Field(default=None, max_length=4000)
+
+
+@router.post("/{slug}/verdict")
+def put_verdict(slug: str, body: VerdictIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """Your OK (or no-go) on a run, with the numbers frozen as they stood. A sample's OK opens 'process the rest'."""
+    g = game_by_slug(s, slug)
+    if not runs.is_run(g):
+        raise HTTPException(409, "a verdict belongs to a run (a sample, the full game or a clip)")
+    if body.state not in ("ok", "no_go"):
+        raise HTTPException(400, "the verdict is ok or no_go")
+    chk = _check_view(s, g)
+    if body.state == "ok" and not chk["all_processed"]:
+        raise HTTPException(409, "every window must finish processing before an OK")
+    g.verdict = {"state": body.state, "by": cs.identity.arn, "name": cs.identity.name, "at": models.now().isoformat(),
+                 "note": body.note, "numbers": {r["window"]: {"state": r["state"], "metrics": r["metrics"]} for r in chk["windows"]}}
+    audit(s, cs, "game.verdict", entity="game", entity_id=g.id, game_id=g.parent_id or g.id,
+          details={"run": g.slug, "state": body.state, "note": body.note})
+    return {"verdict": g.verdict}

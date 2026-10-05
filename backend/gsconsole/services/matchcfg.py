@@ -6,7 +6,7 @@ import re
 from sqlalchemy.orm import Session
 
 from .. import models
-from . import journey
+from . import journey, runs
 
 TIME_RE = re.compile(r"^(?:(\d+):)?(\d{1,2}):(\d{2}(?:\.\d+)?)$")
 FPS = 30000 / 1001
@@ -55,6 +55,74 @@ def validate_marks(cams: dict, camera: str, marks: dict, durations: dict | None 
     return probs
 
 
+RANGES = {"r1": ("r1s", "r1e"), "r2": ("r2s", "r2e")}       # a run's stretches: start / end marks on one camera
+RANGE_MARKS = tuple(k for pair in RANGES.values() for k in pair)
+CLIP_DELIVERY = {"h1": {"match_time": 3, "word": "full game"}}   # a clip ships as one fixture, like the 1-minute clips
+
+
+def validate_ranges(cams: dict, camera: str, marks: dict, need: int, durations: dict | None = None) -> list[str]:
+    """Problems with a run's stretches {r1s: (chapter, seconds), r1e: ..., r2s: ...}; need = how many stretches."""
+    chapters = (cams.get(camera) or {}).get("chapters") or []
+    if not chapters:
+        return [f"{camera} has no chapters in the source"]
+    probs, spans = [], []
+    for i, (name, (a, b)) in enumerate(RANGES.items()):
+        have = [k for k in (a, b) if k in marks]
+        if not have:
+            if i < need:
+                probs.append(f"stretch {i + 1} is missing")
+            continue
+        if len(have) == 1:
+            probs.append(f"stretch {i + 1} needs both a start and an end")
+            continue
+        pts = []
+        for k in (a, b):
+            ch, sec = marks[k]
+            if ch not in chapters:
+                probs.append(f"stretch {i + 1}: {ch} is not one of {camera}'s chapters")
+                break
+            dur = (durations or {}).get((camera, ch))
+            if dur and sec > dur + 0.5:
+                probs.append(f"stretch {i + 1}: {fmt_time(sec)} is past the end of {ch} ({fmt_time(dur)})")
+            pts.append((chapters.index(ch), sec))
+        if len(pts) == 2:
+            if pts[0] >= pts[1]:
+                probs.append(f"stretch {i + 1}: the end must come after the start")
+            spans.append(pts)
+    if len(spans) == 2 and spans[1][0] < spans[0][1]:
+        probs.append("stretch 2 must start after stretch 1 ends")
+    return probs
+
+
+def run_marks(s: Session, game: models.Game) -> tuple[str, dict]:
+    """(camera, {h1: [[chapter, time], [chapter, time]], h2: ...}) -- the four whistles on a full or older game, the
+    stretches on a sample (one or two) or a clip (one)."""
+    marks = journey.active_marks(s, game)
+    if game.role in ("sample", "clip"):
+        need = 1
+        by_cam: dict[str, dict] = {}
+        for m in marks:
+            if m.mark in RANGE_MARKS:
+                by_cam.setdefault(m.camera, {})[m.mark] = m
+        cam = next((c for c, got in by_cam.items() if "r1s" in got and "r1e" in got), None)
+        if not cam:
+            raise ValueError("mark the start and end of the stretch first")
+        by = by_cam[cam]
+        out = {}
+        for h, (name, (a, b)) in zip(("h1", "h2"), RANGES.items()):
+            if a in by and b in by and (game.role == "sample" or h == "h1"):
+                out[h] = [[by[a].chapter, fmt_time(by[a].time_s)], [by[b].chapter, fmt_time(by[b].time_s)]]
+        if len(out) < need:
+            raise ValueError("mark the start and end of the stretch first")
+        return cam, out
+    cam = journey.marks_complete(marks)
+    if not cam:
+        raise ValueError("set all four phase marks first")
+    by = {m.mark: m for m in marks if m.camera == cam}
+    return cam, {"h1": [[by["ko1"].chapter, fmt_time(by["ko1"].time_s)], [by["ht"].chapter, fmt_time(by["ht"].time_s)]],
+                 "h2": [[by["ko2"].chapter, fmt_time(by["ko2"].time_s)], [by["ft"].chapter, fmt_time(by["ft"].time_s)]]}
+
+
 def copy_done(s: Session, game: models.Game) -> models.Run | None:
     for r in s.query(models.Run).filter_by(game_id=game.id, kind="ingest", state="done").order_by(models.Run.id.desc()):
         if (r.params or {}).get("mode") == "copy":
@@ -83,7 +151,7 @@ def source_block(s: Session, game: models.Game, src: models.Source) -> dict:
 
 def copy_config(s: Session, game: models.Game) -> dict:
     """The config of a COPY run: the source's chapters -> the destination prefix, nothing cut."""
-    src = s.query(models.Source).filter_by(game_id=game.id, active=True).order_by(models.Source.id.desc()).first()
+    src = runs.source_of(s, game)
     if not src:
         raise ValueError("connect a footage source first")
     if src.kind != "drive":
@@ -99,19 +167,15 @@ def copy_config(s: Session, game: models.Game) -> dict:
 
 def build(s: Session, game: models.Game, *, done: list[str] | None = None, window_frames: int = 9000,
           overlap_frames: int = 900, pad_frames: int = 150) -> dict:
-    src = s.query(models.Source).filter_by(game_id=game.id, active=True).order_by(models.Source.id.desc()).first()
+    src = runs.source_of(s, game)
     if not src:
         raise ValueError("connect a footage source first")
-    marks = journey.active_marks(s, game)
-    cam = journey.marks_complete(marks)
-    if not cam:
-        raise ValueError("set all four phase marks first")
-    cal = s.query(models.Calibration).filter_by(game_id=game.id, active=True, state="ready").order_by(models.Calibration.id.desc()).first()
+    cam, spans = run_marks(s, game)
+    cal = runs.calibration_of(s, game, ready=True)
     if not cal or not cal.lock:
         raise ValueError("finish calibration first (the windows are cut on the frame-lock it sets)")
-    by = {m.mark: m for m in marks if m.camera == cam}
     cams = {c: {"dir": v.get("dir", c), "chapters": list(v.get("chapters", []))} for c, v in (src.cams or {}).items()}
-    source = source_block(s, game, src)
+    source = source_block(s, runs.home(s, game), src)
     ref = (cal.rig_template or {}).get("ref_cam") or game.reference_camera
     if not ref:
         raise ValueError("the calibration names no reference camera")
@@ -123,13 +187,13 @@ def build(s: Session, game: models.Game, *, done: list[str] | None = None, windo
         "work": "set-by-the-box",
         "cams": cams,
         "lock": cal.lock,
-        "marks": {"camera": cam,
-                  "h1": [[by["ko1"].chapter, fmt_time(by["ko1"].time_s)], [by["ht"].chapter, fmt_time(by["ht"].time_s)]],
-                  "h2": [[by["ko2"].chapter, fmt_time(by["ko2"].time_s)], [by["ft"].chapter, fmt_time(by["ft"].time_s)]]},
+        "marks": {"camera": cam, **spans},
         "window_frames": window_frames,
         "overlap_frames": overlap_frames,
         "pad_frames": pad_frames,
     }
     if done or game.done_matches:
         cfg["done"] = list(done or game.done_matches)
+    if game.role == "clip":
+        cfg["delivery"] = CLIP_DELIVERY
     return cfg

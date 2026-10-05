@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import io
 import json
+import tarfile
 import zipfile
 from pathlib import Path
 
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -155,19 +157,57 @@ def setup_zip(slug: str, folder: str = r"D:\Gamescope\calibration", length: floa
         if cal.sample.get("reuse_from"):
             old = s.query(models.Game).filter_by(slug=cal.sample["reuse_from"]).one_or_none()
             oc = _active(s, old) if old else None
-            if oc and oc.bundle_key:
-                tar = store.get_bytes(oc.bundle_key.split("/", 1)[1] if oc.bundle_key.startswith(env.store_prefix) else oc.bundle_key)
-                if tar:
-                    import tarfile
-                    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
-                        for m in t.getmembers():
-                            n = m.name
-                            if not m.isfile() or not n.startswith("calib/") or "/sync_" in n or "sway_" in n.rsplit("/", 1)[-1]:
-                                continue
-                            z.writestr(n, t.extractfile(m).read())
+            if oc:
+                tar = _bundle_bytes(env, cs, oc)
+                if not tar:
+                    raise HTTPException(409, f"the calibration of {old.slug} is no longer in the hub (match data expires "
+                                             "after 30 days and it was not kept) -- calibrate this game instead")
+                with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+                    for m in t.getmembers():
+                        if m.isfile() and calsvc.is_rig_file(m.name):
+                            z.writestr(m.name, t.extractfile(m).read())
     audit(s, cs, "calibration.setup_zip", entity="calibration", entity_id=cal.id, game_id=g.id, details={"folder": folder})
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{clip}_setup.zip"'})
+
+
+def _bundle_bytes(env: models.Environment, cs, cal: models.Calibration) -> bytes | None:
+    """A calibration's bundle: the kept library copy first, else the run copy (gone after the 30-day expiry)."""
+    s3 = cs.aws(env.region).client("s3")
+    for key in (cal.library_key, cal.bundle_key):
+        if not key:
+            continue
+        try:
+            return s3.get_object(Bucket=env.bucket, Key=key)["Body"].read()
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") not in ("NoSuchKey", "404", "NotFound"):
+                raise
+    return None
+
+
+@router.post("/api/games/{slug}/calibration/keep")
+def keep(slug: str, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """Copy the ready calibration's bundle into the library (rigs/, never expires) -- for calibrations made before the
+    library existed, e.g. c19's, whose only copy sits under matches/ and expires with the match."""
+    g = game_by_slug(s, slug)
+    env = environment_for(s, g.environment_id)
+    cal = _active(s, g)
+    if not cal or cal.state != "ready" or not cal.bundle_key or not cal.bundle_hash:
+        raise HTTPException(409, "there is no ready calibration bundle to keep")
+    if cal.library_key:
+        return {"library_key": cal.library_key, "copied": False}
+    lib = calsvc.library_key(g.slug, cal.bundle_hash)
+    try:
+        cs.aws(env.region).client("s3").copy_object(Bucket=env.bucket, Key=lib,
+                                                     CopySource={"Bucket": env.bucket, "Key": cal.bundle_key})
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
+            raise HTTPException(409, f"{cal.bundle_key} is no longer in the hub -- it expired with the match") from None
+        raise
+    cal.library_key = lib
+    audit(s, cs, "calibration.keep", entity="calibration", entity_id=cal.id, game_id=g.id,
+          details={"from": cal.bundle_key, "to": lib})
+    return {"library_key": lib, "copied": True}
 
 
 @router.post("/api/games/{slug}/calibration/upload")
@@ -221,6 +261,9 @@ async def upload(slug: str, paths: str = Form(...), files: list[UploadFile] = Fi
         key = f"{g.slug}/rig/rig-{digest}.tar"
         cv.hub_store(env, cs.aws(env.region)).put_file(tar, key)
         cal.bundle_key, cal.bundle_hash = f"{env.store_prefix}/{key}", digest
+        lib = calsvc.library_key(g.slug, digest)
+        cs.aws(env.region).client("s3").upload_file(str(tar), env.bucket, lib)
+        cal.library_key = lib
         chapters = {c: v[0] for c, v in (cal.sample or {}).get("start", {}).items()}
         sj = cv.hub_store(env, cs.aws(env.region)).get_bytes(f"{g.slug}/sample/sample.json")
         if sj:

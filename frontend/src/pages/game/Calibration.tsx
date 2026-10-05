@@ -42,6 +42,11 @@ export default function Calibration({ game }: { game: any }) {
     try { await post(`/api/games/${game.slug}/calibration/sample`, { after_kickoff: after, seconds: secs, reuse_from: reuse || null }); say("The sample box is starting", "ok"); refresh(); }
     catch (e) { setErr(e); } finally { setBusy(null); }
   }
+  async function keepCalibration() {
+    setBusy("keep"); setErr(null);
+    try { await post(`/api/games/${game.slug}/calibration/keep`); say("Kept: later games can use this calibration", "ok"); refresh(); }
+    catch (e) { say((e as any)?.message || "Could not keep it", "bad"); } finally { setBusy(null); }
+  }
   async function links() {
     setBusy("dl"); setErr(null);
     try { setDl(await get(`/api/games/${game.slug}/calibration/download`)); } catch (e) { setErr(e); } finally { setBusy(null); }
@@ -67,6 +72,12 @@ export default function Calibration({ game }: { game: any }) {
         right={state === "ready" ? <><Pill state="ready">Ready</Pill><button className="btn sm" onClick={() => nav(`/games/${game.slug}/plan`)}>Next: plan and cut</button></> : <Pill state={state} />}>
         <div className="note small">Calibration sets the cameras' maps and their shared clock (the W anchors). The windows are cut on that clock, so it comes before planning.</div>
         {cal?.sample?.imported && <div className="note ok small">Imported: this game ran on the rig calibrated for {cal.sample.clip} (lock <code>{cal.lock?.sync}</code>, bundle <code>{cal.bundle_hash}</code>).</div>}
+        {state === "ready" && cal?.bundle_key && (cal.library_key
+          ? <div className="note ok small">Kept permanently at <code>{cal.library_key}</code>, so later games can use it.</div>
+          : <div className="note warn small row" style={{ justifyContent: "space-between" }}>
+              <span>The only copy of this calibration sits with the match data, which the hub deletes 30 days after the run.</span>
+              <button className="btn sm" disabled={busy === "keep"} onClick={keepCalibration}>{busy === "keep" ? "Keeping…" : "Keep it permanently"}</button>
+            </div>)}
       </Card>
 
       <div className="grid">
@@ -75,7 +86,7 @@ export default function Calibration({ game }: { game: any }) {
             <Field label="Starts after kick-off" help="Into the first half, when play is open"><input className="input mono" value={after} onChange={(e) => setAfter(e.target.value)} /></Field>
             <Field label="Length (seconds)"><input className="input" type="number" min={30} max={600} value={secs} onChange={(e) => setSecs(Number(e.target.value))} /></Field>
             {(q.data?.reuse_candidates || []).length > 0 && (
-              <Field label="Start from another game's calibration" help="Maps, outlines and kits are copied in; the frame-lock is always redone" full>
+              <Field label="Start from another game's calibration" help="Outlines, maps and their sway reference are copied in. Kit colours and the frame-lock are redone for this game, and its first check proves the cameras have not moved" full>
                 <select className="select" value={reuse} onChange={(e) => setReuse(e.target.value)}><option value="">No, calibrate from scratch</option>
                   {q.data.reuse_candidates.map((g: any) => <option key={g.slug} value={g.slug}>{g.name} ({g.slug}{g.venue ? `, ${g.venue}` : ""})</option>)}</select>
               </Field>

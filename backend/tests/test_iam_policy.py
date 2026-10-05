@@ -45,7 +45,7 @@ ACTION = {
     "create_secret": "secretsmanager:CreateSecret", "put_secret_value": "secretsmanager:PutSecretValue",
     "put_parameter": "ssm:PutParameter", "describe_parameters": "ssm:DescribeParameters",
     "get_service_quota": "servicequotas:GetServiceQuota", "get_products": "pricing:GetProducts",
-    "assume_role": "sts:AssumeRole",
+    "assume_role": "sts:AssumeRole", "copy_object": "s3:PutObject",
 }
 ADMIN_ONLY = {"put_role_policy", "attach_role_policy"}           # the environment check's two fixes
 NO_PERMISSION = {"get_caller_identity", "register_client", "start_device_authorization", "create_token",

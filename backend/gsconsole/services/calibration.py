@@ -83,8 +83,11 @@ def checklist(folder: Path, rig: dict, cams: list[str], clip: str) -> list[dict]
             except ValueError:
                 ok, det = False, det + " is not valid JSON"
         add(f"map:{c}", f"{c}: ground map", ok, det)
-        add(f"sway:{c}", f"{c}: sway reference", (calib / c / "sway_ref.jpg").exists() or (calib / c / "sway_ref.json").exists(),
-            "captured by the anti-wobble step on the sample", warn=True)
+        # the maps are fitted in the sway reference's pose: a map without its reference runs with no sway correction
+        add(f"sway:{c}", f"{c}: sway reference",
+            (calib / c / "sway_ref.jpg").exists() and (calib / c / "sway_ref.json").exists(),
+            "calib/%s/sway_ref.jpg + .json (the anti-wobble step captures them on the calibration clip)" % c,
+            warn=not ok)
     sync = calib / f"sync_{clip}.json"
     if sync.exists():
         try:
@@ -108,6 +111,34 @@ def checklist(folder: Path, rig: dict, cams: list[str], clip: str) -> list[dict]
         add("lines", "Painted-line clicks (autocalib)", (calib / "fixed_lines.json").exists() or (calib / "fixed_points.json").exists(),
             "calib/fixed_lines.json / fixed_points.json")
     return out
+
+
+RIG_CAMERA_FILES = {"roi.json", "near.json", "homography.json", "homography_corrected.json", "sway_ref.jpg",
+                    "sway_ref.json", "ownership.json"}
+RIG_TOP_FILES = {"fixed_lines.json", "fixed_points.json", "pitch_dims.json", "pitch_dims_measured.json", "zones.json"}
+
+
+def is_rig_file(name: str) -> bool:
+    """A calibration file that stays true until a camera moves -- the only kind reused by another game.
+
+    Kept: outlines, maps (+ lens), painted-line clicks, pitch size, and the sway REFERENCE the maps were fitted in
+    (without it preflight drops the sway step and the maps run uncorrected). Never reused: frame-locks, per-clip
+    sway, kit colours (the opponent's), camera positions and ground corrections (measured per window), backups."""
+    parts = name.replace("\\", "/").split("/")
+    if not parts or parts[0] != "calib" or any(".bak" in p or p.startswith("_") for p in parts):
+        return False
+    if len(parts) == 2:
+        return parts[1] in RIG_TOP_FILES
+    return len(parts) == 3 and parts[2] in RIG_CAMERA_FILES
+
+
+LIBRARY_PREFIX = "rigs"          # bucket root, outside matches/: fleet.ps1's 30-day expiry rule covers matches/ only
+
+
+def library_key(slug: str, digest: str) -> str:
+    """Where a calibration bundle is KEPT. The boxes read the run copy under matches/ (their role reads matches/* only);
+    the console reads and writes this one (the operator role holds the bucket)."""
+    return f"{LIBRARY_PREFIX}/{slug}/rig-{digest}.tar"
 
 
 def lock_block(clip: str, chapters: dict) -> dict:

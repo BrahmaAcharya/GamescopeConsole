@@ -130,7 +130,31 @@ def upsert_environment(s: Session, folder: Path, name: str, pulls_root: str | No
     return env
 
 
+class ConsoleWork(Exception):
+    """The game holds work done in the console; a re-import would delete it."""
+
+
+CONSOLE_TABLES = (models.Run, models.ReviewMark, models.Delivery, models.PhaseMark, models.Calibration, models.Source)
+
+
+def console_work(s: Session, g: models.Game) -> dict:
+    """Rows of this game written by an operator in the console (their author is the signed-in AWS identity, an ARN;
+    the backfill writes 'backfill' or the HITL page's author). 5 Oct: the wipe below deleted them all."""
+    out = {}
+    for tbl in CONSOLE_TABLES:
+        n = s.query(tbl).filter(tbl.game_id == g.id, tbl.created_by.like("arn:%")).count()
+        if n:
+            out[tbl.__tablename__] = n
+    return out
+
+
 def wipe_imported(s: Session, g: models.Game):
+    """Replace an imported game's rows. Refuses when the console has added work to it (never deletes that)."""
+    work = console_work(s, g)
+    if work:
+        raise ConsoleWork(f"{g.slug}: the console has added work to this game ("
+                          + ", ".join(f"{n} {t}" for t, n in work.items())
+                          + ") -- not re-imported, nothing deleted")
     runs = [r.id for r in s.query(models.Run.id).filter_by(game_id=g.id)]
     units = [u.id for u in s.query(models.Unit.id).filter(models.Unit.run_id.in_(runs or [-1]))]
     s.query(models.StepRun).filter(models.StepRun.unit_id.in_(units or [-1])).delete(synchronize_session=False)
@@ -360,7 +384,11 @@ def main(argv=None) -> int:
                 print(f"  {mid}: no match config in {folder} -- skipped")
                 continue
             p, cfg = configs[mid]
-            g = import_match(s, folder, env, mid, p, cfg, fixtures, Path(a.receipts) if a.receipts else None)
+            try:
+                g = import_match(s, folder, env, mid, p, cfg, fixtures, Path(a.receipts) if a.receipts else None)
+            except ConsoleWork as ex:
+                print(f"  {ex}")
+                continue
             n_units = s.query(models.Unit).filter_by(game_id=g.id).count()
             n_steps = (s.query(models.StepRun).join(models.Unit, models.Unit.id == models.StepRun.unit_id)
                        .filter(models.Unit.game_id == g.id).count())

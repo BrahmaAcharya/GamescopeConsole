@@ -209,8 +209,9 @@ class Calibration(Base):
     rig_template: Mapped[dict | None] = mapped_column(JSONT)
     files: Mapped[list | None] = mapped_column(JSONT)                       # [{path, size, sha}]
     checks: Mapped[list | None] = mapped_column(JSONT)                      # door checklist
-    bundle_key: Mapped[str | None] = mapped_column(String(500))
+    bundle_key: Mapped[str | None] = mapped_column(String(500))           # the run copy under matches/ (expires with it)
     bundle_hash: Mapped[str | None] = mapped_column(String(32))
+    library_key: Mapped[str | None] = mapped_column(String(500))          # the kept copy under rigs/ (never expires)
     lock: Mapped[dict | None] = mapped_column(JSONT)                        # match.json lock block
     created_at: Mapped[dt.datetime] = TS(default=now)
     created_by: Mapped[str | None] = mapped_column(String(300))

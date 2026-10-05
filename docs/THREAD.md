@@ -97,6 +97,27 @@ silently gone) and carries old kits; backfill wipes console-made rows; MinimumCo
 NINE QUESTIONS for the user are on the page (next game GoPro or phones; what a small clip is; sample size; gate
 or reminder; kits per opponent; clips to the app; phones -> Drive?; new day = new calibration; keep c19 past 29 Oct).
 
+### 5 Oct: the user's answers -- the design is AGREED
+1 next game GoPro; 2 small clip = 1-2 min (cut from the game's own recording through the normal ingest -- no solo
+unit needed for GoPro); 3 sample 5 + 5; 4 process-the-rest WAITS for the user's OK on the sample (a gate); 5 kits +
+keepers re-checked for every new game; 6 clips ship through the same 720p delivery -- proposed label: own fixture as
+"full game" (3), awaiting the user's yes; 7 phone videos reach Drive; sidecars (.json beside each video) to be
+checked at the next phone game; 8 new day = new calibration, reuse only if the first Check passes; 9 c19/smp hub
+data: the user decides at expiry (~29 Oct).
+
+### 5 Oct: PHASE 0 BUILT (tests 46)
+- Calibration reuse carries only rig files (`services/calibration.is_rig_file`: outlines, maps + lens, sway_ref,
+  painted lines/points, pitch dims, zones/ownership) -- never syncs, per-clip sway, kits, camera_pose, ground_corr,
+  backups; a camera with a map but no sway reference is now MISSING in the upload checklist (was a warning: the
+  sway step silently vanished).
+- A calibration library outside matches/ (the 30-day expiry): `rigs/<slug>/rig-<hash>.tar`, written on every
+  upload (Calibration.library_key, migration 0003) and by "Keep it permanently" (POST .../calibration/keep, a
+  server-side copy) for older calibrations such as c19's; reuse reads the kept copy first and says so when the
+  match copy has expired. The boxes still read the run copy under matches/ (their role reads matches/* only).
+- The backfill refuses to re-import a game holding console work (rows authored by an AWS identity, `arn:...`),
+  nothing deleted.
+- Left to the user: move MinimumCommands.txt out of the CV checkout (visible in the container via /cv).
+
 ## Not yet done / to verify on AWS (the user runs it)
 
 1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.

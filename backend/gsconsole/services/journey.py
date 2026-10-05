@@ -98,17 +98,22 @@ def overview(s: Session, game: models.Game) -> dict:
 
 def _game_overview(s: Session, game: models.Game) -> dict:
     from . import runs as rs
-    src = rs.source_of(s, game)
-    cal = rs.calibration_of(s, game)
+    children = rs.runs_of(s, game)
+    # a game grouped after its runs were made (the Sep-19 history) holds nothing itself: its runs hold it
+    src = rs.source_of(s, game) or next((x for x in (rs.source_of(s, r) for r in children) if x), None)
+    cal = rs.calibration_of(s, game) or next((x for x in (rs.calibration_of(s, r) for r in children) if x), None)
+    imported = game.imported or any(r.imported for r in children)
     st: dict[str, dict] = {}
 
     def put(key, state, what):
         st[key] = {"state": state, "what": what}
 
-    put("source", *_source_state(src, game.imported))
+    put("source", *_source_state(src, imported))
     copies = [r for r in s.query(models.Run).filter_by(game_id=game.id, kind="ingest").order_by(models.Run.id)
               if (r.params or {}).get("mode") == "copy"]
-    if src and src.kind == "s3":
+    if imported and not copies:
+        put("copy", "done", "footage in S3")
+    elif src and src.kind == "s3":
         put("copy", "done", "read where it is (S3)")
     elif copies and copies[-1].state == "done":
         put("copy", "done", "footage copied to S3")
@@ -118,16 +123,15 @@ def _game_overview(s: Session, game: models.Game) -> dict:
         put("copy", "warn", "the copy failed -- see the log")
     else:
         put("copy", "todo", "optional: copy the originals to S3 first")
-    put("calibration", *_calibration_state(cal, game.imported))
+    put("calibration", *_calibration_state(cal, imported))
     has_kits_file = bool(cal and any((f.get("path") or "").replace("\\", "/").endswith("calib/kits.json")
                                      for f in (cal.files or [])))
     if game.kits:
         put("kits", "done", "set for this opponent" + (f" · {len(game.keepers)} keeper rule(s)" if game.keepers else ""))
-    elif has_kits_file:
-        put("kits", "done", "measured on the calibration clip")
+    elif has_kits_file or imported:
+        put("kits", "done", "measured on the calibration clip" if has_kits_file else "in the imported calibration")
     else:
         put("kits", "todo", "this opponent's kit colours")
-    children = rs.runs_of(s, game)
     if game.kind == "clip":
         clips = [r for r in children if r.role == "clip"]
         done = sum(1 for r in clips if _run_overview(s, r)["stages"][2]["state"] == "done")
@@ -167,7 +171,9 @@ def _run_overview(s: Session, game: models.Game) -> dict:
     def put(key, state, what):
         st[key] = {"state": state, "what": what}
 
-    if game.role == "full":
+    if game.imported:
+        put("marks", "done", "from the match config")
+    elif game.role == "full":
         whistles = {m.mark for m in marks if m.mark in MARKS}
         put("marks", "done" if marks_complete(marks) else "now",
             "the four whistles" if marks_complete(marks) else f"{len(whistles)} of 4 whistles")
@@ -177,6 +183,8 @@ def _run_overview(s: Session, game: models.Game) -> dict:
     last = ingest[-1] if ingest else None
     if game.plan:
         put("plan", "done", f"{len(game.plan.get('windows', []))} windows cut")
+    elif game.imported:
+        put("plan", "warn", "imported: its plan is not on this machine")
     elif last and last.state == "running":
         put("plan", "now", (last.progress or {}).get("stage_name") or "cutting")
     elif last and last.state == "failed":

@@ -6,6 +6,7 @@ import { BoxRun, useCatalog } from "../../components/BoxRun";
 import { Card, Confirm, ErrorNote, Field, Loading, Modal, Pill, useToast } from "../../components/ui";
 
 const HALF = { h1: "First half", h2: "Second half" } as Record<string, string>;
+const label = (game: any, h: string) => (game.role === "clip" ? "The clip" : HALF[h] || h);
 
 export default function Ship({ game }: { game: any }) {
   const q = useQuery({ queryKey: ["delivery", game.slug], queryFn: () => get(`/api/games/${game.slug}/delivery`), refetchInterval: 20000, retry: false });
@@ -16,8 +17,8 @@ export default function Ship({ game }: { game: any }) {
   const live = (d.runs || []).find((r: any) => r.state === "running");
   return (
     <div className="stack">
-      <Card title="Ship to the club's app" hint="one fixture per half: the app keeps one dataset per fixture">
-        <p className="muted small">Each half goes up as its four 720p camera videos plus its dataset zip. Frame n of the dataset is frame n of every video. The upload runs on a small box in AWS; the app password is read there and never passes through the console.</p>
+      <Card title="Ship to the club's app" hint={game.role === "clip" ? "one fixture: the app shows the clip as a full game" : "one fixture per half: the app keeps one dataset per fixture"}>
+        <p className="muted small">{game.role === "clip" ? "The clip goes up as its four 720p camera videos plus its dataset zip, on the fixture you created for it." : "Each half goes up as its four 720p camera videos plus its dataset zip."} Frame n of the dataset is frame n of every video. The upload runs on a small box in AWS; the app password is read there and never passes through the console.</p>
         {live && <BoxRun run={live} stages={cat.data?.deliver?.filter((s: any) => s.code === "plan" || s.code === "upload") || []} />}
       </Card>
       <div className="grid">
@@ -30,7 +31,7 @@ export default function Ship({ game }: { game: any }) {
               <thead><tr><th>Half</th><th>Fixture</th><th>Dataset</th><th>State</th><th>Items</th><th>When</th></tr></thead>
               <tbody>{d.deliveries.map((x: any) => (
                 <tr key={x.id}>
-                  <td>{HALF[x.half] || x.half}</td><td className="mono small">{x.fixture_id}{x.fixture_title ? <div className="muted">{x.fixture_title}</div> : null}</td>
+                  <td>{label(game, x.half)}</td><td className="mono small">{x.fixture_id}{x.fixture_title ? <div className="muted">{x.fixture_title}</div> : null}</td>
                   <td className="small">{x.dataset_key?.split("/").pop() || "—"}</td>
                   <td><Pill state={x.state} /></td>
                   <td className="small">{x.items.map((i: any) => <div key={i.id}><Pill state={i.state} /> {i.name}</div>)}</td>
@@ -73,7 +74,7 @@ function HalfCard({ game, half, d }: { game: any; half: string; d: any }) {
     } catch (e) { setErr(e); setAsk(false); } finally { setBusy(false); }
   }
   return (
-    <Card className="s6" title={HALF[half] || half} right={shipped.some((x: any) => x.state === "done") ? <Pill state="done">In the app</Pill> : shipped.length ? <Pill state={shipped[0].state} /> : <Pill state="waiting">Not shipped</Pill>}>
+    <Card className="s6" title={label(game, half)} right={shipped.some((x: any) => x.state === "done") ? <Pill state="done">In the app</Pill> : shipped.length ? <Pill state={shipped[0].state} /> : <Pill state="waiting">Not shipped</Pill>}>
       <dl className="kv">
         <dt>Dataset</dt><dd>{zip ? <>{zip.name} · {bytes(zip.size)}{zips.length > 1 ? <span className="muted"> ({zips.length} versions)</span> : null}</> : <span className="muted">not built yet -- the fleet builds it when the half's last window is fused</span>}</dd>
         <dt>Videos</dt><dd>{videos.length ? `${proved} of ${videos.length} proved frame-exact · ${bytes(videos.reduce((a, [, v]: any) => a + (v.size || 0), 0))}` : <span className="muted">not made yet</span>}</dd>
@@ -85,10 +86,10 @@ function HalfCard({ game, half, d }: { game: any; half: string; d: any }) {
         </div>
       </Field>
       <ErrorNote error={err} />
-      <div className="row"><button className="btn" disabled={!zip || !uuid} onClick={() => setAsk(true)}>Upload {HALF[half]?.toLowerCase() || half}</button></div>
+      <div className="row"><button className="btn" disabled={!zip || !uuid} onClick={() => setAsk(true)}>Upload {label(game, half).toLowerCase()}</button></div>
       {pick && <PickFixture game={game} onClose={() => setPick(false)} onPick={(f: any) => { setFixture(f.fixture_id); setTitle(f.title || ""); setPick(false); }} />}
       {ask && (
-        <Confirm title={`Upload the ${HALF[half]?.toLowerCase() || half}`} confirm="Upload" busy={busy} onClose={() => setAsk(false)} onConfirm={upload}>
+        <Confirm title={`Upload ${label(game, half).toLowerCase()}`} confirm="Upload" busy={busy} onClose={() => setAsk(false)} onConfirm={upload}>
           <p>{videos.length} videos and <b>{zip?.name}</b> go to fixture <span className="mono">{fixture}</span>{title ? ` (${title})` : ""}. A small on-demand box does the upload and keeps a receipt for every accepted call; anything already received is skipped.</p>
           <p className="muted small">The app keeps one dataset per fixture: a later zip replaces this one.</p>
         </Confirm>

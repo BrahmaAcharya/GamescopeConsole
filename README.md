@@ -106,6 +106,29 @@ the join numbers, the cached datasets, and the review marks file. Re-running rep
 The games join the console's environment and leave its settings alone: the only one there is, or `--env-name`;
 several environments, an unknown name or an empty database without `--env-name` stop with what exists.
 
+Then group them under one game (dry run first; it adds one row and moves nothing):
+
+```powershell
+.venv\Scripts\python.exe scripts\group_games.py --db "postgresql://..." --schema <schema> --name "Cobham 19 Sep" --slug cob19 --kind full `
+    --run c19:full --run smp:sample --run smk:sample --run smk2:sample --ok smp            # then again with --write
+```
+
+## Games and runs
+
+New game has two front doors, **Full game** and **Small clip**; the journey is the same, only the marks differ.
+
+- A **game** owns the footage, the calibration (calibrate it, or start from another game's: outlines, maps and
+  their sway reference come across, kit colours and the frame-lock are redone), one shared moment per camera
+  (the calibration clip's coarse clock), and this opponent's **kit colours + keeper rules**.
+- Its **runs** are processed: a full game is a **sample** (two stretches: early 5 min on the calibration clip,
+  late 5 min out of sample), your **OK** on its **Check** tab, then the **full game** (the four whistles) cut
+  around the sample. A small-clip game is one **clip** run per stretch (1-2 min), shipped on its own fixture as
+  "full game". A sample never ships.
+- **Check**: each window's numbers (camera agreement, sway anchor, clock shift, paint check, ground fit, named
+  players), written by its fusion unit as `acceptance.json` and judged against thresholds from the Sep-19 /
+  05-Sep history (provisional), plus the pull command for the by-eye check. The full run refuses a sample made
+  on another calibration, kit colours or frame-lock.
+
 ## The pipeline side
 
 The console needs these in the CV checkout (all opt-in; every existing command is unchanged):

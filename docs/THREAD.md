@@ -118,6 +118,28 @@ data: the user decides at expiry (~29 Oct).
   nothing deleted.
 - Left to the user: move MinimumCommands.txt out of the CV checkout (visible in the container via /cv).
 
+### 5 Oct: PHASE 1 BUILT -- games hold runs (backend 8a4e7f5 + front end)
+User confirmed: a clip = one fixture, label "full game" (match_time 3); processing identical. Built:
+- Model: game.parent_id / role (game | sample | full | clip) / kind (full | clip) / kits / keepers / verdict;
+  game_window.metrics (migration 0004, compare_metadata clean). services/runs.py: a run reads its game's footage +
+  calibration, falling back to its own (c19/smp keep working when grouped).
+- Marks: a game's moments (one per camera, PUT .../moments), a full run's whistles, a sample's 1-2 stretches and
+  a clip's 1 (PUT .../stretches) -> h1/h2 in matchcfg; a clip carries delivery {h1: 3 'full game'}.
+- Runs API (POST .../runs; full = gated on the sample's OK, done=[sample]); kits API (validated kits.json +
+  TEAM:NAME:BODIES keepers) composed into the bundle at launch (kits.json stamped newer than the outlines,
+  keepers into the template); the full launch refuses a sample made on another calibration / kits / lock.
+- Check: sync mirrors units/<fuse>/acceptance.json into the window; services/check.py thresholds (provisional:
+  agree 1.2 / 2.0 m, sway pitch + 150 inliers, clock 2 f, paint 6 / 12 px, ground 2 m); verdict API (numbers
+  frozen). Samples never ship; a clip ships h1 only; one fixture = one dataset across all games.
+- Front end: two-door New game; Games list nests runs (All / Full games / Small clips); game page (Runs, Footage,
+  Copy, Calibration with the moments, Kit colours, Activity); run page (Stretch / Whistles, Cut, Process, Check,
+  Review, Ship, Re-run, Activity); "calibration clip" replaces "sample" on the Calibration page.
+- scripts/group_games.py: tried on a fresh Sep-19 copy (dry run, then --write): cob19 holding c19 (full) + smp
+  (sample, OK recorded) + smk / smk2.
+- Tests 55. Preview checked through page text (games list, game page, Check, kits, calibration, clip marks).
+- CV side (acceptance.json, paint check, verify summary, plan delivery labels): built by a background workflow,
+  reviewed, NOT YET COMMITTED at the time of writing.
+
 ## Not yet done / to verify on AWS (the user runs it)
 
 1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.

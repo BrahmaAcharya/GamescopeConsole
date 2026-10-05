@@ -6,6 +6,9 @@ import { BarList, BoxesCurve, UnitsChart } from "../../components/charts";
 import { Card, Confirm, Drawer, ErrorNote, Field, Loading, Pill, Stat, useToast } from "../../components/ui";
 import { IRefresh } from "../../components/icons";
 
+export const phaseName = (game: any, h: string) => game?.role === "clip" ? "Clip" : game?.role === "sample"
+  ? (h === "h1" ? "Early stretch" : "Late stretch") : (h === "h1" ? "First half" : "Second half");
+
 export default function Process({ game }: { game: any }) {
   const mon = useQuery({ queryKey: ["monitor", game.slug], queryFn: () => get(`/api/games/${game.slug}/monitor`), refetchInterval: 15000 });
   const qc = useQueryClient();
@@ -28,13 +31,13 @@ export default function Process({ game }: { game: any }) {
         <>
           <Card title="Windows" hint="each window: four camera units, then one fusion unit -- click for every step"
             right={<span className="legend"><span style={{ ["--c" as any]: "var(--good)" }}>done</span><span style={{ ["--c" as any]: "var(--accent)" }}>running</span><span style={{ ["--c" as any]: "var(--line-soft)", ["--b" as any]: "var(--line)" }}>waiting</span><span style={{ ["--c" as any]: "var(--bad)" }}>failed</span></span>}>
-            <WindowGrid p={p} onPick={setSel} />
+            <WindowGrid game={game} p={p} onPick={setSel} />
             {p.data.length > 0 && (
               <div className="stack" style={{ gap: 6 }}>
                 <div className="eyebrow">Per half</div>
                 {p.data.map((u: any) => (
                   <div key={u.uid} className="spread small" style={{ padding: "4px 6px" }}>
-                    <span className="row"><Pill state={u.state} /> Build the {u.window === "h1" ? "first" : "second"} half's dataset</span>
+                    <span className="row"><Pill state={u.state} /> Build the {phaseName(game, u.window).toLowerCase()}'s dataset</span>
                     <span className="muted tnum">{u.state === "done" ? (u.zip_key || "").split("/").pop() : u.eta_end ? `ready ${clock(u.eta_end)}` : "after the half's last window"}</span>
                   </div>
                 ))}
@@ -92,7 +95,7 @@ function lane(u: any) {
   );
 }
 
-function WindowGrid({ p, onPick }: { p: any; onPick: (w: any) => void }) {
+function WindowGrid({ p, onPick, game }: { p: any; onPick: (w: any) => void; game?: any }) {
   const cams = useMemo(() => Array.from(new Set(p.windows.flatMap((w: any) => w.cams.map((c: any) => c.camera)))).sort() as string[], [p]);
   let lastHalf = "";
   return (
@@ -103,7 +106,7 @@ function WindowGrid({ p, onPick }: { p: any; onPick: (w: any) => void }) {
         lastHalf = w.half.slice(0, 2);
         return (
           <div key={w.name}>
-            {head && <div className="eyebrow" style={{ padding: "10px 6px 4px" }}>{lastHalf === "h1" ? "First half" : "Second half"}</div>}
+            {head && <div className="eyebrow" style={{ padding: "10px 6px 4px" }}>{phaseName(game, lastHalf)}</div>}
             <div className="wrow" onClick={() => onPick(w)} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onPick(w)}>
               <span className="wn">{w.name.replace(/^[a-z0-9]+_/, "")}</span>
               {cams.slice(0, 4).map((c) => <span key={c}>{lane(w.cams.find((x: any) => x.camera === c))}</span>)}

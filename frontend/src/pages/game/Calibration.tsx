@@ -6,6 +6,7 @@ import { bytes, dateLong } from "../../lib/format";
 import { BoxRun } from "../../components/BoxRun";
 import { Card, Checklist, Code, ErrorNote, Field, Loading, Pill, useToast } from "../../components/ui";
 import { IFolder } from "../../components/icons";
+import { Moments } from "./Marks";
 
 const KEEP = (rel: string) => {
   const p = rel.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -68,7 +69,8 @@ export default function Calibration({ game }: { game: any }) {
 
   return (
     <div className="stack">
-      <Card title="Calibration" hint="a short sample from every camera, calibrated on your machine"
+      {game.role === "game" && <Moments game={game} />}
+      <Card title="Calibration" hint="a short clip from every camera, calibrated on your machine"
         right={state === "ready" ? <><Pill state="ready">Ready</Pill><button className="btn sm" onClick={() => nav(`/games/${game.slug}/plan`)}>Next: plan and cut</button></> : <Pill state={state} />}>
         <div className="note small">Calibration sets the cameras' maps and their shared clock (the W anchors). The windows are cut on that clock, so it comes before planning.</div>
         {cal?.sample?.imported && <div className="note ok small">Imported: this game ran on the rig calibrated for {cal.sample.clip} (lock <code>{cal.lock?.sync}</code>, bundle <code>{cal.bundle_hash}</code>).</div>}
@@ -81,26 +83,26 @@ export default function Calibration({ game }: { game: any }) {
       </Card>
 
       <div className="grid">
-        <Card className="s6" title="1 · Cut the sample">
+        <Card className="s6" title="1 · Cut the calibration clip">
           <div className="form">
             <Field label="Starts after kick-off" help="Into the first half, when play is open"><input className="input mono" value={after} onChange={(e) => setAfter(e.target.value)} /></Field>
             <Field label="Length (seconds)"><input className="input" type="number" min={30} max={600} value={secs} onChange={(e) => setSecs(Number(e.target.value))} /></Field>
             {(q.data?.reuse_candidates || []).length > 0 && (
               <Field label="Start from another game's calibration" help="Outlines, maps and their sway reference are copied in. Kit colours and the frame-lock are redone for this game, and its first check proves the cameras have not moved" full>
                 <select className="select" value={reuse} onChange={(e) => setReuse(e.target.value)}><option value="">No, calibrate from scratch</option>
-                  {q.data.reuse_candidates.map((g: any) => <option key={g.slug} value={g.slug}>{g.name} ({g.slug}{g.venue ? `, ${g.venue}` : ""})</option>)}</select>
+                  {q.data.reuse_candidates.map((g: any) => <option key={g.slug} value={g.slug}>{g.name} ({g.slug}{g.venue ? `, ${g.venue}` : ""}{g.played_on ? `, ${g.played_on}` : ""}{g.kept ? "" : ", expires with its match"})</option>)}</select>
               </Field>
             )}
           </div>
-          <div className="row"><button className="btn" disabled={busy === "cut" || state === "sample_running"} onClick={cut}>{state === "sample_running" ? "Cutting…" : cal?.sample?.start && Object.keys(cal.sample.start).length ? "Cut a new sample" : "Cut the sample"}</button>
-            <span className="muted small">Uses each camera's kick-off mark for the coarse clock.</span></div>
-          {sampleRun && <BoxRun run={sampleRun} stages={[{ code: "census", name: "Read the file indexes", what: "The chapters the sample needs" }, { code: "cut", name: "Cut the sample", what: "Every camera on the same moment, proved" }]} />}
+          <div className="row"><button className="btn" disabled={busy === "cut" || state === "sample_running"} onClick={cut}>{state === "sample_running" ? "Cutting…" : cal?.sample?.start && Object.keys(cal.sample.start).length ? "Cut a new calibration clip" : "Cut the calibration clip"}</button>
+            <span className="muted small">Uses each camera's shared moment (the first kick-off) for the coarse clock.</span></div>
+          {sampleRun && <BoxRun run={sampleRun} stages={[{ code: "census", name: "Read the file indexes", what: "The chapters the sample needs" }, { code: "cut", name: "Cut the calibration clip", what: "Every camera on the same moment, proved" }]} />}
         </Card>
 
         <Card className="s6" title="2 · Download it">
           {["sample_ready", "uploaded", "ready"].includes(state) && !cal?.sample?.imported ? (
             <>
-              <Field label="Folder on your machine" help="Where the sample goes; rig.json is written for this path"><input className="input mono" value={folder} onChange={(e) => setFolder(e.target.value)} /></Field>
+              <Field label="Folder on your machine" help="Where the calibration clip goes; rig.json is written for this path"><input className="input mono" value={folder} onChange={(e) => setFolder(e.target.value)} /></Field>
               <div className="form">
                 <Field label="Pitch length (m)" help="Measured, goal line to goal line"><input className="input" type="number" min={40} max={130} step={0.1} value={dims.length} onChange={(e) => setDims({ ...dims, length: e.target.value })} /></Field>
                 <Field label="Pitch width (m)" help="Touchline to touchline"><input className="input" type="number" min={25} max={100} step={0.1} value={dims.width} onChange={(e) => setDims({ ...dims, width: e.target.value })} /></Field>
@@ -116,7 +118,7 @@ export default function Calibration({ game }: { game: any }) {
                 </div>
               )}
             </>
-          ) : <p className="muted">The links appear once the sample is cut.</p>}
+          ) : <p className="muted">The links appear once the calibration clip is cut.</p>}
         </Card>
       </div>
 
@@ -131,7 +133,7 @@ export default function Calibration({ game }: { game: any }) {
 
       <Card title="4 · Upload the calibrated folder" hint="only rig.json and calib/ are sent">
         <div className="row">
-          <label className="btn ghost"><IFolder />Choose the sample folder
+          <label className="btn ghost"><IFolder />Choose the calibration folder
             <input type="file" hidden multiple {...({ webkitdirectory: "", directory: "" } as any)} onChange={(e) => setFiles(Array.from(e.target.files || []))} /></label>
           {files.length > 0 && <span className="small">{keep.length} of {files.length} files kept ({bytes(keep.reduce((a, f) => a + f.size, 0))}); videos and outputs stay on your machine.</span>}
         </div>

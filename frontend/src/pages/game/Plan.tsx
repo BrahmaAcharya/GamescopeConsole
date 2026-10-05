@@ -68,7 +68,7 @@ export default function Plan({ game }: { game: any }) {
           onClose={() => setAsk(null)} onConfirm={() => go(ask)}>
           {ask === "plan" ? <p>One on-demand c6i.8xlarge reads the chapter indexes and writes the plan. Nothing is cut or queued. It takes a few minutes.</p> : (
             <>
-              <p>One on-demand c6i.8xlarge (500 GB disk) cuts both halves and every window, proves each cut, uploads them, and queues every camera unit. Start the fleet on the Process tab when you are ready; units wait on the queue until then.</p>
+              <p>One on-demand c6i.8xlarge (500 GB disk) cuts {game.role === "clip" ? "the clip" : game.role === "sample" ? "both stretches" : "both halves"} and every window, proves each cut, uploads them, and queues every camera unit. Start the fleet on the Process tab when you are ready; units wait on the queue until then.</p>
               <label className="check"><input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} /> Make the 720p videos for the app on the same box</label>
             </>
           )}

@@ -67,6 +67,11 @@ memory (no refresh: a new code). Migration 0002 (role_arn, mfa_serial, role_hour
 role's trust policy (--trust-for) and the user's policy (--user-policy-for). The container should mount a folder
 holding ONLY that user's key (AWS_DIR). The start URL pasted with the address bar's '/#' is now trimmed. Tests 34.
 
+5 Oct, the first real IAM user + MFA sign-in: the assume-role succeeded, then the key-built role session failed
+on AWS_PROFILE=gamescope passed in by compose from the user's shell (fleet.ps1 sets it; even an empty value fails:
+profile ''). The console now drops AWS_PROFILE at start, compose no longer passes it, and AWS_DIR unset mounts an
+empty ./.aws-console, never ~/.aws. Tests 36.
+
 ## Not yet done / to verify on AWS (the user runs it)
 
 1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.

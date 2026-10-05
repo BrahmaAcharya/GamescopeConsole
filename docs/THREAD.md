@@ -197,6 +197,34 @@ a DIFFERENT pitch** -> calibrate from scratch on the calibration
 clip; the measured pitch length/width, the recorder settings (Linear lens, HyperSmooth / horizon lock off on Sep-19) and
 the two fixture ids are needed. A rebuild picks up the console fixes (no new migration).
 
+### 5-6 Oct, thread 2: user rulings + THE SLICE (built)
+- **Standing rule (user, 5 Oct): never change any code unless the user says so.** A review reports findings and
+  proposed fixes, then stops and asks.
+- Call it "the app"; it must be self-contained. The **small clip** stays as built (a GoPro stretch through the normal
+  ingest). The **phone-clip path** (folder -> camN -> identical clip names, copy, process like the full game, the
+  frame-lock automatic) is a later design, not started: on 05-Sep every clip needed a human W; the ingest's census
+  refuses phone files (3003/90000 timing, camera_03 at 30.000 fps).
+- **THE SLICE** (designed with the user, approved "Yes. Let's build it"): a Slice tab on every run (full / sample /
+  clip; legacy games with a plan, their role inferred: smp = sample because c19's plan done names it, a short smoke
+  = neutral "Part N"). One bar per part labelled by role, click start + end (max 10 min), Slice -> the app pulls the
+  stretch with the signed-in session (services/slices.py: an in-memory job runner, one at a time, session expiry
+  checked per stage, soft cancel, progress in the page): the windows it owns are reused / linked from /pulls /
+  lean-pulled (re-run aware) into the app's disk; CV fetch_clip.fetch(name=, cache_root=, host_root=) cuts the 720p,
+  slices the zip and builds the inspect world; SLICE.txt + slice.json (last = done) land in
+  `SLICES_ROOT\<run>\<run>_<part>_<mm>m<ss>-<mm>m<ss>`; the page prints the inspect_rig / scrubviz lines. Re-slice
+  sets the earlier slice aside and restores it on failure; delete renames to a tombstone first (refused whole while a
+  viewer holds a file). imageio-ffmpeg in the image; compose SLICES_ROOT mount + CONSOLE_SLICES_HOST / CONSOLE_CV_HOST.
+- **The stretch guard (user: "Refuse it")**: the full game's plan step refuses a sample stretch not inside its own
+  half (CV match_ingest.check_done_stretches), before anything is cut.
+- Built by three parallel builders, reviewed by 55 agents: 16 findings, all fixed + pinned; three leftovers fixed by
+  hand. Tests: app 94 (tests/test_slices.py 32); CV full suite 2,064 + the 2 old test_preflight failures. Preview on
+  scratch SQLite: c19 shows First half 47:23 (10 windows, smp's marked) / Second half 43:51 (11); smp shows
+  Stretch 1 (early) 10:01 / Stretch 2 (late). **Not yet run against AWS: the first live slice is the user's, on c19**
+  (create D:\Gamescope\Slices, rebuild the container, Slice tab on c19).
+- Found in passing, NOT fixed (the user's call): Ship always shows "0 of N proved" (hub_view keys the proof
+  without .mp4); the two classifier-refused CV delivery fixes; the same-body agreement number + shift-sensitive paint
+  score (designs owed).
+
 **Still the user's (never mine).** Route A (an org Identity Center console user + the operator permission set)
 when the admin is back; move `MinimumCommands.txt` out of the CV checkout (the container sees it via /cv); the c19 /
 smp hub expiry (~29 Oct); every AWS / S3 / Drive action (I hand commands, the user runs them).

@@ -135,6 +135,41 @@ def cv_repo() -> Path | None:
     return p if (p / "pipeline").is_dir() else None
 
 
+def cv_host() -> str:
+    """The same CV checkout as the HOST sees it (D:\\Gamescope\\CV): the Slice page prints the commands that open
+    inspect_rig / scrubviz, and the user runs them outside the container. '' when no checkout is known."""
+    h = os.environ.get("CONSOLE_CV_HOST", "").strip()
+    if h:
+        return h
+    p = cv_repo()
+    return str(p) if p else ""
+
+
+def slices_dir() -> Path:
+    """Where finished slices land: the laptop folder mounted at /slices in the container (CONSOLE_SLICES_DIR), else a
+    folder on the data volume. Only finished slices go here -- the caches and pulled windows stay in slice_work_dir()."""
+    p = Path(os.environ.get("CONSOLE_SLICES_DIR", "").strip() or data_dir() / "slices_out")
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except OSError:                # a missing mount: the slice job names the folder when it cannot write there
+        pass
+    return p
+
+
+def slices_host() -> str:
+    """slices_dir() as the HOST sees it (D:\\Gamescope\\Slices): every path a finished slice names is rewritten onto
+    it, so inspect_rig / scrubviz open the folder on the laptop."""
+    return os.environ.get("CONSOLE_SLICES_HOST", "").strip() or str(slices_dir())
+
+
+def slice_work_dir() -> Path:
+    """The slice job's own disk on the data volume: cache/ (the delivered zips + the sparse 720p mirrors) and
+    windows/ (the window worlds inspect_rig needs, lean-pulled once or linked from the laptop's pulls)."""
+    p = data_dir() / "slices"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def static_dir() -> Path | None:
     p = Path(os.environ.get("CONSOLE_STATIC_DIR", Path(__file__).resolve().parents[2] / "frontend" / "dist"))
     return p if (p / "index.html").exists() else None

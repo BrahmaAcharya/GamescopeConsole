@@ -85,10 +85,10 @@ def create_app(*, no_sync: bool = False) -> FastAPI:
 
     _error_handlers(app)
     from .api import (auth, calibration, delivery, environments, fleet, games, ingest, marks, monitor, review, rerun,
-                      setup, sources, system)
+                      setup, slices, sources, system)
     for r in (setup.router, auth.router, environments.router, games.router, sources.router, marks.router,
               calibration.router, ingest.router, fleet.router, monitor.router, review.router, delivery.router,
-              rerun.router, system.router):
+              rerun.router, slices.router, system.router):
         app.include_router(r)
 
     static = config.static_dir()

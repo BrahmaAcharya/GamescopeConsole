@@ -3,9 +3,12 @@
 #
 # Mounts: the CV pipeline checkout (read-only; the console drives that exact code and pushes it to the fleet),
 # the data volume (the database address if not given as CONSOLE_DATABASE_URL, the crop cache), the pulled
-# windows (the review queue reads them), and an .aws folder read-only for the IAM user + MFA sign-in (and the
-# profile bridge): set AWS_DIR to a folder holding ONLY the console user's key, never your own ~/.aws. Not needed
-# with Identity Center. AWS_PROFILE is deliberately not passed: each environment names its own profile.
+# windows (the review queue reads them), the slices folder (the Slice tab writes each finished slice there; its
+# caches and pulled windows stay on the data volume), and an .aws folder read-only for the IAM user + MFA sign-in
+# (and the profile bridge): set AWS_DIR to a folder holding ONLY the console user's key, never your own ~/.aws. Not
+# needed with Identity Center. AWS_PROFILE is deliberately not passed: each environment names its own profile.
+# CONSOLE_SLICES_HOST / CONSOLE_CV_HOST are the same two folders as the host sees them: a slice's paths and the
+# commands that open it (inspect_rig, scrubviz) are written for the laptop.
 services:
   console:
     build: .
@@ -15,10 +18,14 @@ services:
     environment:
       CONSOLE_DATABASE_URL: ${CONSOLE_DATABASE_URL:-}
       CONSOLE_DB_SCHEMA: ${CONSOLE_DB_SCHEMA:-}
+      CONSOLE_SLICES_DIR: /slices
+      CONSOLE_SLICES_HOST: ${SLICES_ROOT:-D:/Gamescope/Slices}
+      CONSOLE_CV_HOST: ${CV_REPO:-D:/Gamescope/CV}
     volumes:
       - ${CV_REPO:-D:/Gamescope/CV}:/cv:ro
       - console-data:/data
       - ${PULLS_ROOT:-D:/Gamescope/Cobham-19-Sep/cloud}:/pulls:ro
+      - ${SLICES_ROOT:-D:/Gamescope/Slices}:/slices
       - ${AWS_DIR:-./.aws-console}:/home/console/.aws:ro    # unset = an empty folder, never your own ~/.aws
     restart: unless-stopped
 

@@ -18,6 +18,7 @@ import GameActivity from "./game/GameActivity";
 import Runs from "./game/Runs";
 import Kits from "./game/Kits";
 import Check from "./game/Check";
+import Slice from "./game/Slice";
 
 // Three shapes (the 5 Oct design): a GAME holds footage, calibration, kit colours and its runs; a RUN (sample, full
 // game, clip) is processed; a game made before runs existed keeps the original eight stages.
@@ -93,7 +94,7 @@ export default function GamePage() {
 
   if (["sample", "full", "clip"].includes(g.role)) {
     const tabs = [["marks", g.role === "full" ? "Whistles" : "Stretch"], ["plan", "Cut"], ["process", "Process"], ["check", "Check"],
-      ["review", "Review"], ...(g.role === "sample" ? [] : [["ship", "Ship"]]), ["rerun", "Re-run"], ["activity", "Activity"]];
+      ["slice", "Slice"], ["review", "Review"], ...(g.role === "sample" ? [] : [["ship", "Ship"]]), ["rerun", "Re-run"], ["activity", "Activity"]];
     return (
       <Shell title={title} crumbs={<><Link to="/">Games</Link><span>/</span>
         {g.parent ? <Link to={`/games/${g.parent.slug}`}>{g.parent.name}</Link> : <span>—</span>}<span>/</span>
@@ -107,6 +108,7 @@ export default function GamePage() {
           <Route path="plan" element={<Plan game={g} />} />
           <Route path="process" element={<Process game={g} />} />
           <Route path="check" element={<Check game={g} />} />
+          <Route path="slice" element={<Slice game={g} />} />
           <Route path="review" element={<Review game={g} />} />
           {g.role !== "sample" && <Route path="ship" element={<Ship game={g} />} />}
           <Route path="rerun" element={<Rerun game={g} />} />
@@ -118,7 +120,8 @@ export default function GamePage() {
   }
 
   const tabs = [["", "Overview"], ["source", "Source"], ["marks", "Marks"], ["copy", "Copy"], ["calibration", "Calibration"],
-    ["plan", "Plan"], ["process", "Process"], ["review", "Review"], ["ship", "Ship"], ["rerun", "Re-run"], ["activity", "Activity"]];
+    ["plan", "Plan"], ["process", "Process"], ["review", "Review"], ...(g.has_plan ? [["slice", "Slice"]] : []), ["ship", "Ship"],
+    ["rerun", "Re-run"], ["activity", "Activity"]];
   return (
     <Shell title={title}
       crumbs={<><Link to="/">Games</Link><span>/</span><span className="mono">{g.slug}</span>{g.venue && <><span>·</span><span>{g.venue}</span></>}{g.imported && <><span>·</span><span>imported</span></>}</>}>
@@ -133,6 +136,7 @@ export default function GamePage() {
         <Route path="plan" element={<Plan game={g} />} />
         <Route path="process" element={<Process game={g} />} />
         <Route path="review" element={<Review game={g} />} />
+        {g.has_plan && <Route path="slice" element={<Slice game={g} />} />}
         <Route path="ship" element={<Ship game={g} />} />
         <Route path="rerun" element={<Rerun game={g} />} />
         <Route path="activity" element={<GameActivity game={g} />} />

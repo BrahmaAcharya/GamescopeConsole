@@ -130,7 +130,18 @@ New game has two front doors, **Full game** and **Small clip**; the journey is t
   camera-pair table are shown but cannot certify a calibration (the paint check is blind to a map shifted off the
   pitch outline; the box table counts bodies the other camera never saw), so the by-eye check decides -- the pull
   command is on the page. A window done 15 minutes without numbers reads "missing". The full run refuses a sample
-  made on another calibration, kit colours or frame-lock.
+  made on another calibration, kit colours or frame-lock -- and its plan step refuses a sample whose stretch is
+  not inside its own half (stretch 2 in the first half, a stretch across half-time, before the kick-off or past
+  the final whistle), before anything is cut.
+- **Slice**: any processed run, a part at a time (the halves; a sample's stretches; the clip). Click a start and an
+  end on the part's bar (or type mm:ss), up to 10 minutes, and press Slice. The app pulls that stretch out of what
+  the run already made -- the four cameras' 720p video, the data, the window worlds inspect_rig needs -- with your
+  signed-in session, and shows its progress. Nothing is processed again. Downloads stay on the app's disk and are
+  reused (Clear the slice cache frees them); only the finished slice lands on this machine, in
+  `SLICES_ROOT\<run>\<run>_<part>_<mm>m<ss>-<mm>m<ss>\` (default `D:\Gamescope\Slices`) with a SLICE.txt saying what
+  it is. The page then shows the two lines that open it in inspect_rig and scrubviz; you run them in PowerShell.
+  A part can be sliced while its delivered data zip and 720p videos are in the hub (30 days; the page says until
+  when, a full game's sample counting too). One slice runs at a time.
 
 ## The pipeline side
 

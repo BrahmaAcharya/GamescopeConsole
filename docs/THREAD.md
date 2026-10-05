@@ -156,7 +156,8 @@ predates phase 0/1: their next rebuild applies migrations 0003 + 0004 to their s
    `$env:AWS_DIR = "D:\Gamescope\Keys\console"; docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build`.
 3. Optional, the user's call: `scripts\group_games.py` against RDS (dry run first, then `--write`) to put c19 / smp /
    smk / smk2 under one game `cob19` (README "Load the games processed before the console").
-4. **The first GoPro game end to end**: new game (Full game) -> footage -> copy -> calibration (or reuse with the
+4. **The next game end to end through the console** (Sep-19's c19 is already analysed and delivered; this is the
+   console's first game from footage to Ship): new game (Full game) -> footage -> copy -> calibration (or reuse with the
    Check as the gate) -> kit colours + keepers -> SAMPLE (5 + 5 stretches) -> Process -> Check -> the user's OK ->
    full run (whistles) -> Ship. The Check thresholds are provisional (Sep-19 / 05-Sep history) and get tuned on
    this sample. Before it: probe the new footage (lens / stabilisation / gravity / timecode) -- a different GoPro
@@ -191,7 +192,8 @@ Nothing in c3c9d65 could fail or retry a fusion unit. Fixed on the console side:
 same-body agreement number (9a2) and a shift-sensitive paint score exist -- both to design with the user.
 **Not done (the auto-mode classifier refused the CV edits; the user's call):** validate the match config's
 `delivery` map at ingest; upload only the newest zip per half (match_deliver.upload sends every version, sorted as text).
-**The first GoPro game: footage not in yet, and it is a DIFFERENT pitch** -> calibrate from scratch on the calibration
+**The next game (the first through the console end to end; c19 is already delivered): footage not in yet, and it is
+a DIFFERENT pitch** -> calibrate from scratch on the calibration
 clip; the measured pitch length/width, the recorder settings (Linear lens, HyperSmooth / horizon lock off on Sep-19) and
 the two fixture ids are needed. A rebuild picks up the console fixes (no new migration).
 

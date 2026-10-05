@@ -1,4 +1,4 @@
-# CONSOLE THREAD -- state (1 Oct 2026)
+# CONSOLE THREAD -- state (5 Oct 2026; thread 2 starts at "THREAD 2 -- start here" at the end)
 
 Started 1 Oct 2026 from the scale thread's delivered match: "tie it all to a beautiful web application". The user
 signed off the look (the sample page) and the design (the design artifact, 14 questions answered: internal operator
@@ -137,17 +137,42 @@ User confirmed: a clip = one fixture, label "full game" (match_time 3); processi
 - scripts/group_games.py: tried on a fresh Sep-19 copy (dry run, then --write): cob19 holding c19 (full) + smp
   (sample, OK recorded) + smk / smk2.
 - Tests 55. Preview checked through page text (games list, game page, Check, kits, calibration, clip marks).
-- CV side (acceptance.json, paint check, verify summary, plan delivery labels): built by a background workflow,
-  reviewed, NOT YET COMMITTED at the time of writing.
+- CV side: CV commit c3c9d65 (`pipeline/acceptance.py`, `pipeline/paint_check.py`, `autocalib_verify.py
+  --summary-json` + preflight 9a2, `match_worker.write_acceptance`, plan.json `delivery` + `match_deliver.phase_label`;
+  tests 9 + 6, the older match suites 68 passed). Its adversarial review was started and STOPPED before reporting --
+  OWED.
 
-## Not yet done / to verify on AWS (the user runs it)
+## THREAD 2 -- start here (5 Oct 2026)
 
-1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.
-2. Backfill c19 into RDS (scripts/backfill_processed.py, offline); fetch the two receipts files for confirmed state.
-3. Settings -> Check the environment (read-only), then the two fixes (an IAM write each -- the user's call).
-4. Identity Center switched on (README steps), then delete the old keys + key pair.
-5. First live runs of the new box paths: a copy, a sample, a re-run from 9h on one c19 window (marks applied),
-   each new to AWS.
-6. Owed: IAM sign-in to RDS (no DB password); Operator / Admin enforcement (roles are recorded, not enforced);
-   e-mail on finish / failure; the AWS bill into the cost model; server-side preflight on the calibration upload
-   (today a checklist of the doors' outputs); per-file copy progress beyond the rclone stats line.
+**Where the user is.** The console runs in Docker on RDS Postgres in the user's own schema (`CONSOLE_DB_SCHEMA`),
+signs in as an IAM user + MFA assuming the operator role (route B; the key lives in its own folder mounted via
+`AWS_DIR`), and holds the backfilled c19 / smp / smk / smk2 (receipts confirmed on Ship). The container they run
+predates phase 0/1: their next rebuild applies migrations 0003 + 0004 to their schema automatically.
+
+**Owed, in order.**
+1. **Review CV c3c9d65** (acceptance / paint check / delivery labels) -- correctness + safety on the worker path
+   (a fusion unit must never fail or retry because of it) -- and fix what it finds.
+2. The user rebuilds the container (DB variables set in that window):
+   `$env:AWS_DIR = "D:\Gamescope\Keys\console"; docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build`.
+3. Optional, the user's call: `scripts\group_games.py` against RDS (dry run first, then `--write`) to put c19 / smp /
+   smk / smk2 under one game `cob19` (README "Load the games processed before the console").
+4. **The first GoPro game end to end**: new game (Full game) -> footage -> copy -> calibration (or reuse with the
+   Check as the gate) -> kit colours + keepers -> SAMPLE (5 + 5 stretches) -> Process -> Check -> the user's OK ->
+   full run (whistles) -> Ship. The Check thresholds are provisional (Sep-19 / 05-Sep history) and get tuned on
+   this sample. Before it: probe the new footage (lens / stabilisation / gravity / timecode) -- a different GoPro
+   setting is a different rig.
+5. A small clip (1-2 min) through the same journey, shipped on its own fixture as "full game" (match_time 3).
+6. Gaps known: marks made on sample windows do not yet reach the full run's delivery (a CV re-run chain); a
+   console-owned lean pull for the by-eye check (today a printed command); calibration baselines for the reuse
+   gate; a grouped legacy game's Calibration tab shows nothing for its runs (minor).
+7. Phones (05-Sep style: 1-min VFR HEVC chunks, drops, a camera at 30.000 fps): the solo unit, the sidecar .json as
+   the W seed, PTS sync -- at the next phone game.
+
+**Still the user's (never mine).** Route A (an org Identity Center console user + the operator permission set)
+when the admin is back; move `MinimumCommands.txt` out of the CV checkout (the container sees it via /cv); the c19 /
+smp hub expiry (~29 Oct); every AWS / S3 / Drive action (I hand commands, the user runs them).
+
+**Longer owed (from v0.1).** IAM sign-in to RDS (no DB password); Operator / Admin enforcement (roles recorded, not
+enforced); e-mail on finish / failure; the AWS bill into the cost model; server-side preflight on the calibration
+upload; per-file copy progress beyond the rclone stats line; Settings -> Check the environment + its two fixes;
+the first live copy / re-run from 9h on AWS.

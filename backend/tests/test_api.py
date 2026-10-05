@@ -75,7 +75,7 @@ def test_backfill_c19_and_monitor(signed_in, tmp_db):
 def test_eta_replays_c19(tmp_db):
     """The scheduler on c19's own measured unit times and ~33 boxes lands near the real 2 h 13 m."""
     from gsconsole import backfill, db, eta, models
-    backfill.main(["--db", tmp_db, "--folder", str(MATCH_FOLDER), "--matches", "c19"])
+    assert backfill.main(["--db", tmp_db, "--folder", str(MATCH_FOLDER), "--matches", "c19", "--env-name", "fresh"]) == 0
     with db.session() as s:
         units = s.query(models.Unit).filter(models.Unit.kind.in_(("camera", "fusion"))).order_by(models.Unit.id).all()
         wins = {w.name: w.half[:2] for w in s.query(models.Window)}

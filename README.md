@@ -96,13 +96,15 @@ role ARN and the MFA device ARN.
 Offline (reads the match folder only; no AWS, no network):
 
 ```powershell
-.venv\Scripts\python.exe scripts\backfill_processed.py --db "postgresql://..." --schema gamescope --folder D:\Gamescope\Cobham-19-Sep `
-    --fixture c19:h1=e31cd761-ba8f-4bff-a750-f5ea8cb36ba2 --fixture c19:h2=bf5ea58c-b6bb-46e3-8098-1635433daabe
+.venv\Scripts\python.exe scripts\backfill_processed.py --db "postgresql://..." --schema <schema> --folder D:\Gamescope\Cobham-19-Sep `
+    --pulls-root /pulls --fixture c19:h1=e31cd761-ba8f-4bff-a750-f5ea8cb36ba2 --fixture c19:h2=bf5ea58c-b6bb-46e3-8098-1635433daabe
 ```
 
 It loads c19, the sample (smp) and the smokes: plans, windows, 90+ units with every step's timing from their logs,
 the join numbers, the cached datasets, and the review marks file. Re-running replaces the imported rows only. With
 `--receipts <folder>` holding `receipts_<fixture>.json` (fetched from the hub) each upload is marked confirmed.
+The games join the console's environment and leave its settings alone: the only one there is, or `--env-name`;
+several environments, an unknown name or an empty database without `--env-name` stop with what exists.
 
 ## The pipeline side
 

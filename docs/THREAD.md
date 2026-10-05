@@ -72,6 +72,11 @@ on AWS_PROFILE=gamescope passed in by compose from the user's shell (fleet.ps1 s
 profile ''). The console now drops AWS_PROFILE at start, compose no longer passes it, and AWS_DIR unset mounts an
 empty ./.aws-console, never ~/.aws. Tests 36.
 
+5 Oct, before the first backfill into RDS: the backfill no longer upserts the environment from worker_aws.json.
+It ATTACHES the games to the console's environment (the only one, or --env-name) and leaves its settings alone
+(an explicit --pulls-root is the one write); several / unknown / none-without-a-name refuse with what exists; a
+new one is created only in an empty database under the given name, with no SSH key assumed. Tests 40.
+
 ## Not yet done / to verify on AWS (the user runs it)
 
 1. Build the image (`docker compose up -d --build`; Docker Desktop was not running here) and connect RDS.

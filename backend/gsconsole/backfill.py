@@ -69,7 +69,41 @@ def find_configs(folder: Path) -> dict:
     return out
 
 
+class EnvChoice(Exception):
+    """The games' environment cannot be chosen without the operator: the message says what exists."""
+
+
+def resolve_environment(s: Session, folder: Path, name: str | None, pulls_root: str | None) -> tuple:
+    """The environment the imported games belong to -> (env, what happened).
+
+    An environment the operator set up in the console is ATTACHED and left as it is (its sign-in, its fleet
+    fields, its SSH key choice); only an explicit --pulls-root is written. A new one is created only in a database
+    with no environment at all, under a name the operator gave (5 Oct: the old upsert overwrote a configured
+    environment from worker_aws.json, defaulted an SSH key pair onto it, and created a second, profile-signed
+    environment whenever the name differed)."""
+    envs = s.query(models.Environment).order_by(models.Environment.id).all()
+    names = ", ".join(e.name for e in envs)
+    if name:
+        env = next((e for e in envs if e.name == name), None)
+        if env is None and envs:
+            raise EnvChoice(f"no environment called {name!r}; this database has: {names} -- pass one of those")
+    elif len(envs) == 1:
+        env = envs[0]
+    elif envs:
+        raise EnvChoice(f"this database has several environments ({names}) -- pass --env-name")
+    else:
+        raise EnvChoice("this database has no environment yet -- pass --env-name to create one from the match "
+                        "folder's worker_aws.json (or set it up in the console first)")
+    if env is not None:
+        if pulls_root:
+            env.pulls_root = pulls_root
+        s.flush()
+        return env, "attached (its settings untouched" + (", pulls folder set)" if pulls_root else ")")
+    return upsert_environment(s, folder, name, pulls_root or str(folder / "cloud")), "created from worker_aws.json"
+
+
 def upsert_environment(s: Session, folder: Path, name: str, pulls_root: str | None) -> models.Environment:
+    """A NEW environment from the match folder's worker_aws.json + image.json (an empty database only)."""
     w = _load(folder / "worker_aws.json") or {}
     img = _load(folder / "image.json") or {}
     env = s.query(models.Environment).filter_by(name=name).one_or_none()
@@ -90,7 +124,6 @@ def upsert_environment(s: Session, folder: Path, name: str, pulls_root: str | No
         env.account_id = m.group(1)
     env.image_id = img.get("image_id") or env.image_id
     env.image_name = img.get("name") or env.image_name
-    env.key_name = env.key_name or "gamescope-gpu"
     if pulls_root:
         env.pulls_root = pulls_root
     s.flush()
@@ -284,8 +317,10 @@ def main(argv=None) -> int:
                     help="the console's Postgres schema (or CONSOLE_DB_SCHEMA; default public) -- the one the console uses")
     ap.add_argument("--folder", required=True, help="the match folder (D:\\Gamescope\\Cobham-19-Sep)")
     ap.add_argument("--matches", default="", help="comma list (default: every match config found)")
-    ap.add_argument("--env-name", default="gamescope", help="the environment the games belong to")
-    ap.add_argument("--pulls-root", default="", help="where the console finds the pulled windows (default <folder>\\cloud)")
+    ap.add_argument("--env-name", default="", help="the console environment the games belong to (default: the only "
+                    "one there is; in an empty database, the name to create)")
+    ap.add_argument("--pulls-root", default="", help="where the console finds the pulled windows, as the console "
+                    "sees it (/pulls in the container); omitted = an existing environment keeps its own")
     ap.add_argument("--fixture", action="append", default=[], help="<match>:<half>=<fixture uuid>, repeatable")
     ap.add_argument("--receipts", default="", help="a folder holding receipts_<fixture>.json fetched from the hub")
     a = ap.parse_args(argv)
@@ -314,7 +349,12 @@ def main(argv=None) -> int:
     configs = find_configs(folder)
     want = [x for x in a.matches.split(",") if x] or sorted(configs, key=lambda k: (k != "smk", k != "smk2", k != "smp", k))
     with db.session() as s:
-        env = upsert_environment(s, folder, a.env_name, a.pulls_root or str(folder / "cloud"))
+        try:
+            env, how = resolve_environment(s, folder, a.env_name or None, a.pulls_root or None)
+        except EnvChoice as ex:
+            print(ex)
+            return 2
+        print(f"environment: {env.name} -- {how}")
         for mid in want:
             if mid not in configs:
                 print(f"  {mid}: no match config in {folder} -- skipped")

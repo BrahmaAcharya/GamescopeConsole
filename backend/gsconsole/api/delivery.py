@@ -127,9 +127,16 @@ def upload(slug: str, body: UploadIn, cs=Depends(require_session), s: Session = 
         raise HTTPException(409, f"that fixture already holds {held.slug if held else '?'} {other.half}: "
                                  "the app keeps one dataset per fixture")
     sess = cs.aws(env.region)
-    hub = hub_view(cv.hub_store(env, sess), g.slug)
+    store = cv.hub_store(env, sess)
+    hub = hub_view(store, g.slug)
     if not hub["zips"].get(body.half):
         raise HTTPException(409, f"no {body.half} dataset in the hub yet -- the fleet builds it when the half's last window is fused")
+    from ..services import events
+    try:                           # the survival check: the newest zip carries every live event verdict of the half
+        events.ship_check(s, g, store, body.half)
+    except events.EventsError as e:
+        fail_audit("delivery.upload", cs, e, entity="game", entity_id=g.id, game_id=g.id)
+        raise HTTPException(409, str(e)) from e
     try:
         r = fleet.launch_deliver(env, sess, g.slug, mode="upload", fixture=fid, halves=body.half, itype=body.itype)
     except (RuntimeError, ValueError) as e:

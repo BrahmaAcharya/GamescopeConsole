@@ -17,12 +17,13 @@ STAGES = [
     ("plan", "Plan and cut"),
     ("process", "Process"),
     ("review", "Review names"),
+    ("verify", "Verify events"),
     ("ship", "Ship"),
 ]
 GAME_STAGES = [("source", "Footage"), ("copy", "Copy footage"), ("calibration", "Calibration"),
                ("kits", "Kit colours"), ("runs", "Runs")]
 RUN_STAGES = [("marks", "Marks"), ("plan", "Cut"), ("process", "Process"), ("check", "Check"),
-              ("review", "Review names"), ("ship", "Ship")]
+              ("review", "Review names"), ("verify", "Verify events"), ("ship", "Ship")]
 MARKS = ("ko1", "ht", "ko2", "ft")
 RUN_ROLES = ("sample", "full", "clip")
 
@@ -86,6 +87,29 @@ def _process_state(units: dict, process_runs: list) -> tuple[str, str]:
     if process_runs:
         return "now", "starting"
     return "todo", "start the fleet"
+
+
+def _verify_state(s: Session, game: models.Game, proc_done: bool) -> tuple[str, str]:
+    """The Verify events stage from the database + the tab's last summary (no hub read here)."""
+    if game.role == "sample":
+        return "done", "a sample is not verified"
+    vs = s.query(models.EventVerdict).filter_by(game_id=game.id, superseded=False).all()
+    from . import events
+    summ = events.summary_of(game.slug) or {}
+    n_goals = summ.get("goals")
+    lost = summ.get("lost") or 0
+    pending = sum(1 for v in vs if v.applied_version is None)
+    if lost:
+        return "warn", f"{lost} verdict(s) missing from the newest data -- apply again"
+    if n_goals is None:
+        if vs:
+            return "now", f"{len(vs)} verdict(s)" + (f" · {pending} to apply" if pending else "")
+        return ("now", "open the tab to list the goals") if proc_done else ("todo", "after review")
+    judged = summ.get("judged", len(vs))
+    what = f"{min(judged, n_goals)} of {n_goals} goals judged" + (f" · {pending} to apply" if pending else "")
+    if n_goals and judged >= n_goals and not pending:
+        return "done", what
+    return "now", what
 
 
 def overview(s: Session, game: models.Game) -> dict:
@@ -212,6 +236,7 @@ def _run_overview(s: Session, game: models.Game) -> dict:
         put("check", "todo", "after processing")
     proc_done = st["process"]["state"] == "done"
     put("review", "now" if proc_done else "todo", f"{marks_n} marks" if marks_n else ("queue ready" if proc_done else "after processing"))
+    put("verify", *_verify_state(s, game, proc_done))
     if game.role == "sample":
         put("ship", "done", "a sample never ships")
     else:
@@ -225,7 +250,8 @@ def _run_overview(s: Session, game: models.Game) -> dict:
             put("ship", "warn" if un else "now", f"{len(shipped)} of {len(halves) or '?'} {what} shipped" + (" · unconfirmed" if un else ""))
         else:
             put("ship", "todo", "after review")
-    out = _finish(st, RUN_STAGES)
+    # a sample never ships, so it is never verified: no Verify stage on it
+    out = _finish(st, [x for x in RUN_STAGES if not (game.role == "sample" and x[0] == "verify")])
     out.update(units=units, runs=len(runs), review_marks=marks_n)
     return out
 
@@ -277,6 +303,7 @@ def _legacy_overview(s: Session, game: models.Game) -> dict:
 
     proc_done = st["process"]["state"] == "done"
     put("review", "now" if proc_done else "todo", f"{marks_n} marks" if marks_n else ("queue ready" if proc_done else "after processing"))
+    put("verify", *_verify_state(s, game, proc_done))
 
     halves = sorted({w.get("half", "")[:2] for w in (game.plan or {}).get("windows", []) if w.get("half")})
     shipped = {d.half for d in deliveries if d.state == "done"}

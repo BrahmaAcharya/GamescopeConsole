@@ -440,12 +440,14 @@ def _drop_mirror(local: Path) -> None:
         p.unlink(missing_ok=True)
 
 
-def _mirror(job, store, f: dict):
+def _mirror(job, store, f: dict, root: Path | None = None):
     """The sparse mirror of one 4K window file, keyed by its whole object key, its index read, its frame count proved
     against the plan. A mirror whose recorded object (size + ETag) is not the hub's now is dropped first -- a re-upload
-    never mixes with old bytes -- and one whose index will not parse is dropped and fetched once more."""
+    never mixes with old bytes -- and one whose index will not parse is dropped and fetched once more. `root` = the
+    mirrors' folder (default the slices' cache4k; the Verify tab keeps its own, so it never writes a mirror a running
+    slice is filling -- RangeMirror has no file lock)."""
     fc, mi = cv.mod("fetch_clip"), cv.mod("mp4_index")
-    local = config.slice_work_dir() / "cache4k" / f["key"]
+    local = (root or config.slice_work_dir() / "cache4k") / f["key"]
     src_p = local.with_name(local.name + ".src.json")
     st = _stamp(store, f["key"])
     if st is None:

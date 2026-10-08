@@ -150,6 +150,22 @@ New game has two front doors, **Full game** and **Small clip**; the journey is t
   `SLICES_ROOT\<run>\<run>_<part>_<mm>m<ss>-<mm>m<ss>_m<first>-m<last>_<camera>_4k\<camera>_4k.mp4` (HEVC: VLC plays
   it). The size is shown before you start (about 5.6 MB a second of one camera); the download resumes from the app's
   cache after a cancel or a failure. The card greys out a stretch whose 4K the hub no longer holds (its 30 days).
+- **Verify** (between Review and Ship; not on a sample): the goals the events layer found in each part's newest data
+  zip, in match order with the running score. Type your name once (Answering as: every verdict records it). Each goal
+  card plays the GOAL CAMERA's 720p (the camera nearest the goal the scorer attacks; 3 s before the strike to 1 s after
+  the arrival, looping, the half frame burned into the picture) -- click the goal mouth on it for a 4K CLOSE-UP of that
+  camera around the point (its own 4K, on the frame-lock the data was built on, while the hub holds it). Below: the
+  machine's reading and its candidates' square-on crops (from the pulled windows, as on Review). Answer with the keys
+  (Space, arrows, 1-5 a candidate, Tab scorer / assist, # a number, O own goal, U unknown, X twice not a goal, Enter
+  save + next, n / p); the machine's pick is filled in only when it was sure (high / medium), and Enter saves only
+  after the loop played once or you scrubbed past the strike. A verdict on a body the roster has no number for can also
+  name it in the roster (a Review mark: it rides the next Review re-run). **Preview apply** re-runs the part's events on
+  its newest zip with your verdicts and lists every row that changes -- green inside a judged goal, red elsewhere (the
+  app's code may differ from the code that built the zip; red needs your yes) -- and nothing is written until **Upload**:
+  the verdict file every later fleet build reads (`<match>/events_hitl/<match>_<part>.json`), then the zip as the next
+  version (a changed score re-events the next part too). Refused while a re-run or a data unit is live. Ship refuses a
+  part whose newest zip does not carry every verdict. A laptop verdict file (the confirm page's `events_hitl.json`)
+  imports on the tab with its author and time. The clips, crops and close-ups stay on the app's disk.
 
 ## The pipeline side
 
@@ -161,6 +177,7 @@ The console needs these in the CV checkout (all opt-in; every existing command i
 | Calibration sample + copy of the originals | `match_ingest.py sample` / `copy`, `pipeline/match_ingest.py` |
 | S3 footage sources (`root_path`) | `pipeline/drive_fetch.py` |
 | Box modes, Secrets Manager credentials, client roles, live log every 30 s | `cloud/match/ingest_box.sh`, `deliver_box.sh` |
+| Verify: re-event a delivered zip; the hub's verdicts in every data build; the crop index cache | `pipeline/events_reship.py`, `match_deliver.build_data(hitl_of=)`, `pipeline/fetch_crops.py` |
 
 ## Layout
 

@@ -353,6 +353,33 @@ class ReviewMark(Base):
     created_by: Mapped[str | None] = mapped_column(String(300))
 
 
+class EventVerdict(Base):
+    """One answer on one goal of the Verify tab (events thread 3, 8 Oct 2026) -- the events_hitl verdict schema
+    (pipeline/events_hitl.py: scorer / assist / note / not_goal, '' = not judged) kept in the database. Keyed on the
+    GOAL (its id GOAL-<arrival> and the arrival m_key: a rebuilt goal moves a few frames and is matched within
+    +-150 f), never on a derived row. `by` = the operator's own name (typed on the page), `created_by` = the signed-in
+    session. Nothing is deleted: an answer replaced or cleared is kept, superseded. `applied_version` = the zip
+    version that first carried it (the survival check reads the newest one)."""
+    __tablename__ = "event_verdict"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
+    half: Mapped[str] = mapped_column(String(8))
+    event_id: Mapped[str] = mapped_column(String(64))
+    type: Mapped[str] = mapped_column(String(24), default="goal")
+    m_key: Mapped[int | None] = mapped_column(Integer)
+    scorer: Mapped[str] = mapped_column(String(24), default="")
+    assist: Mapped[str] = mapped_column(String(24), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    not_goal: Mapped[bool] = mapped_column(Boolean, default=False)
+    zip_version: Mapped[int | None] = mapped_column(Integer)                # the version the card was judged on
+    by: Mapped[str] = mapped_column(String(120))                             # the operator's name
+    at: Mapped[dt.datetime] = TS(default=now)
+    superseded: Mapped[bool] = mapped_column(Boolean, default=False)
+    applied_version: Mapped[int | None] = mapped_column(Integer)
+    extra: Mapped[dict | None] = mapped_column(JSONT)                        # watched, the goal's snapshot, import, marks
+    created_by: Mapped[str | None] = mapped_column(String(300))
+
+
 # ── delivery ───────────────────────────────────────────────────────────────────────────────────
 
 class Delivery(Base):

@@ -242,6 +242,41 @@ the two fixture ids are needed. A rebuild picks up the console fixes (no new mig
   + pinned). Tests: app 120 (tests/test_slice4k.py 26, incl. real H.264 cuts pixel-exact by framemd5, cue timing by framecrc, and the real GoPro
   HEVC rehearsal window). **The first live 4K slice is the user's** (rebuild the container, Ctrl+F5).
 
+### 8 Oct, events thread 3: THE VERIFY TAB (P1 built; CV HANDOFF events-3a)
+- The charter: CV docs/EVENTS_THREAD_PROMPT.md § THREAD 3 (the user's five decisions: only the goals our code finds;
+  the 4K goal-mouth close-up in P1; Apply = a button showing the diff first; a card may name a body via an opt-in
+  Review mark; start P1 -- the c19 v3 zips are in the hub).
+- Built: migration **0005** `event_verdict` (`models.EventVerdict`: half, event id, m_key, scorer / assist / note /
+  not_goal, zip_version, `by` = the operator's typed name, superseded, applied_version, extra {watched, the goal's
+  snapshot, marks, an import's own time text}); `services/events.py` (the newest zip per part, cached beside the
+  Slice's zips, extracted once per version and read with `events_hitl.world_view`; the verdict states open / to apply /
+  carried / lost; the survival check; the media worker -- one thread, card first, then match order: the goal camera's
+  720p cut from the proxy into ITS OWN sparse mirrors and re-encoded with the half frame burned in, the 4K close-up
+  with slice4k's lock + `_mirror(root=)` into its own mirrors, the candidates' crops via `hitl_queue.side_detail` over
+  the pulls / the slice windows, never pulling; the preview -> apply job); `api/events.py`
+  (`/api/games/{slug}/events[...]`, `/api/events/jobs/{id}`); Ship's `upload` runs `events.ship_check` (409 listing
+  the verdicts the newest zip does not carry); the journey stage "Verify events" (runs + legacy games, never a
+  sample); `frontend/src/pages/game/Events.tsx` + the tab "Verify" between Review and Ship (+ styles).
+- Rules chosen while building (the user may overrule): carried = the goal listed under attribution.hitl.applied AND its
+  row reading the verdict AND naming its own "by <by> at <at>" (so an edited note is 'to apply'); possession re-runs
+  when pass A's dead windows differ from the zip's (not-a-goal added or cleared); the next part is re-evented only when
+  the score changed; diff rows inside [arrival - 30 s, kick-off + 1 s] of a goal whose verdict changes are green, all
+  others red (blocks until confirmed); "name this body" only for a candidate with no roster number; Enter saves after
+  watching, the button may save unwatched (recorded); a failed clip / crops / close-up is retried when
+  the card opens again; an import skips a verdict no goal of that part's newest zip matches, and any such live
+  verdict is listed with Clear (it would hold Ship back).
+- Tests: app 135 (+15: tests/test_events.py -- list + running score, verdict rules + history, survival on the tab
+  and at Ship, import, the Review mark, preview / diff / apply / refusals (live run, newer zip), the extraction race,
+  media route Range, a real 720p cut burned, a real 4K close-up on the slice4k fixtures, and c19 END TO END on the real
+  v3 zips: the imported GOAL-30488 verdict carried by v3, a GOAL-58652 verdict -> 3 green rows, 0 red -> v4 carries
+  both). Preview checked on a scratch console (local hub, no AWS): two bugs found and fixed there (the extraction race;
+  an imported verdict's time re-rendered in UTC would have rewritten GOAL-30488's row on every apply).
+- **The user's next:** rebuild the container (`$env:AWS_DIR = "D:\Gamescope\Keys\console"` then
+  `docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build`), Ctrl+F5, c19 -> Verify: import
+  `D:\Gamescope\Cobham-19-Sep\events2_worlds\c19_h1\events_hitl.json`, judge, Preview apply; Fleet -> "Push the
+  pipeline code" so the fleet's data builds read the verdict file. P2 next (the unclaimed-body rail, the body picker,
+  verdict schema v2).
+
 **Still the user's (never mine).** Route A (an org Identity Center console user + the operator permission set)
 when the admin is back; move `MinimumCommands.txt` out of the CV checkout (the container sees it via /cv); the c19 /
 smp hub expiry (~29 Oct); every AWS / S3 / Drive action (I hand commands, the user runs them).

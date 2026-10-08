@@ -38,6 +38,8 @@ class SliceIn(BaseModel):
     phase: str
     from_f: int
     to_f: int
+    kind: str = "720p"             # "4k" = one camera's 4K video (camera required)
+    camera: str | None = None
 
 
 @router.post("/api/games/{slug}/slices", status_code=202)
@@ -45,7 +47,7 @@ def create_slice(slug: str, body: SliceIn, cs=Depends(require_session), s: Sessi
     g = game_by_slug(s, slug)
     env = environment_for(s, g.environment_id)
     try:
-        job = slices.prepare(s, g, env, cs, body.phase, body.from_f, body.to_f)
+        job = slices.prepare(s, g, env, cs, body.phase, body.from_f, body.to_f, kind=body.kind, camera=body.camera)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     except ValueError as e:
@@ -56,7 +58,8 @@ def create_slice(slug: str, body: SliceIn, cs=Depends(require_session), s: Sessi
     except slices.Busy as e:
         raise HTTPException(409, str(e)) from e
     audit(s, cs, "slice.start", entity="slice", entity_id=job.id, game_id=g.id,
-          details={"phase": job.phase, "part": job.label, "from_f": job.from_f, "to_f": job.to_f, "name": job.name})
+          details={"phase": job.phase, "part": job.label, "from_f": job.from_f, "to_f": job.to_f, "name": job.name,
+                   "kind": job.kind, "camera": job.camera})
     return {"job": job.view()}
 
 

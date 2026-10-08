@@ -17,15 +17,18 @@ const FPS = 30000 / 1001;
 // the folder is called. The one exception is the part's own last second (its length as shown, the frames rounded):
 // that end is the part's last frame, so the whole part can be sliced, and the folder name rounds it back to the same
 // second.
+// The backend (Python) rounds a second half-to-EVEN (round()); JS's Math.round rounds half up. Every second the page
+// rebuilds from frames uses this, so a folder name, a time and a toast match what the backend writes.
+const roundEven = (x: number) => { const r = Math.round(x); return r - x === 0.5 && r % 2 !== 0 ? r - 1 : r; };
 const mmss = (sec: number) => {
-  const s = Math.max(0, Math.round(sec));
+  const s = Math.max(0, roundEven(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
-const lastEndS = (frames: number, fps: number) => Math.max(0, Math.round(frames / fps));
+const lastEndS = (frames: number, fps: number) => Math.max(0, roundEven(frames / fps));
 const startFrame = (s: number, fps: number) => Math.ceil(s * fps - 1e-9);
 const endFrame = (s: number, fps: number, frames: number) => (s === lastEndS(frames, fps) ? frames : Math.round(s * fps));
 const startTxt = (f: number, fps: number) => mmss(Math.floor(f / fps));
-const endTxt = (f: number, fps: number) => mmss(Math.round(f / fps));
+const endTxt = (f: number, fps: number) => mmss(roundEven(f / fps));
 const folderPart = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}m${String(s % 60).padStart(2, "0")}`;
 function parseMmss(t: string): number | null {
   const m = /^\s*(\d{1,3}):([0-5]\d)\s*$/.exec(t || "");
@@ -62,13 +65,32 @@ const STAGE_TEXT: Record<string, string> = {
   windows: "Getting the window worlds inspect_rig needs", fetching: "Cutting the videos and slicing the data",
   labelling: "Labelling the slice", done: "Done",
 };
+const STAGE_TEXT_4K: Record<string, string> = {
+  queued: "Waiting to start", checking: "Checking the 4K videos in the hub",
+  windows: "Reading the frame-lock of the windows", fetching: "Downloading the 4K",
+  cutting: "Cutting and joining the 4K", labelling: "Labelling the video", done: "Done",
+};
 const stageText = (job: any): string =>
-  job.stage_label || STAGE_TEXT[job.stage] || (job.state === "queued" ? "Waiting to start" : "Working");
+  job.stage_label || (job.kind === "4k" ? STAGE_TEXT_4K : STAGE_TEXT)[job.stage] || (job.state === "queued" ? "Waiting to start" : "Working");
+
+// A 4K time box: mm:ss (or mm:ss.s) on the part's clock, or m<frame> -- the half frame inspect_rig shows. A start
+// second s is frame ceil(s * fps); an end second round(s * fps) (the part's last second = its last frame, as on the
+// bars); an m-frame end is INCLUDED (to_f = frame + 1). -> the frame, or null when the text is not a time.
+function parseAt(t: string, fps: number, end: boolean, frames: number): number | null {
+  const mf = /^\s*m(\d+)\s*$/i.exec(t || "");
+  if (mf) return end ? +mf[1] + 1 : +mf[1];
+  const m = /^\s*(\d{1,3}):([0-5]\d(?:\.\d+)?)\s*$/.exec(t || "");
+  if (!m) return null;
+  const s = +m[1] * 60 + +m[2];
+  if (!end) return Math.ceil(s * fps - 1e-9);
+  return Number.isInteger(s) && s === lastEndS(frames, fps) ? frames : Math.round(s * fps);
+}
 
 // The rows of "Your slices": never the folder the live job is still writing (the backend lists finished slices
 // only; this is the belt).
 function shownSlices(slices: any[], job: any, run: string): any[] {
-  if (!job || !LIVE.includes(job.state) || (job.run && job.run !== run)) return slices;
+  // a 4K job builds in a hidden folder: the earlier slice of the same stretch stays listed until the swap
+  if (!job || job.kind === "4k" || !LIVE.includes(job.state) || (job.run && job.run !== run)) return slices;
   return slices.filter((s) => s.name !== job.name);
 }
 
@@ -106,6 +128,7 @@ export default function Slice({ game }: { game: any }) {
       )}
       <Card title="Slice a stretch" hint={`up to ${maxMin} minutes of this run, nothing processed again`}>
         <p className="muted small">Pick a start and an end on a part below: click the bar twice (or drag along it), drag the handles to adjust, or type the times. Slice pulls that stretch out of what this run already made -- the camera videos at 720p, the data, and the window worlds inspect_rig needs. What the app downloads stays on its own disk and is reused for the next slice; only the finished slice lands in the slices folder on this machine. The app never opens the viewers: when a slice is done it shows the two lines to run in PowerShell.</p>
+        <p className="muted small">A number the 720p cannot show: <b>4K of one camera</b> (below the parts) pulls that camera's own 4K recording for any stretch.</p>
       </Card>
 
       {job && <JobPanel job={job} fps={fps} slug={game.slug} />}
@@ -113,6 +136,8 @@ export default function Slice({ game }: { game: any }) {
       {(d.parts || []).length === 0
         ? <Card title="Parts"><p className="muted">This run has nothing to slice yet: it needs its plan and its delivered data.</p></Card>
         : d.parts.map((p: any) => <PartCard key={p.phase} part={p} d={d} fps={fps} slug={game.slug} busy={busy} onStarted={started} />)}
+
+      {(d.parts || []).length > 0 && <K4Card d={d} fps={fps} slug={game.slug} busy={busy} onStarted={started} />}
 
       <YourSlices d={d} fps={fps} slug={game.slug} busy={busy} job={job} />
     </div>
@@ -346,6 +371,123 @@ function PartCard({ part, d, fps, slug, busy, onStarted }: { part: any; d: any; 
   );
 }
 
+// 4K of one camera (8 Oct design): the one place to pull a camera's own 4K recording for a stretch -- any length, any
+// part, the frame-lock the window worlds were built on. Greyed out once the hub no longer holds the 4K (its 30 days).
+function K4Card({ d, fps, slug, busy, onStarted }: { d: any; fps: number; slug: string; busy: boolean; onStarted: (job: any) => void }) {
+  const parts: any[] = d.parts || [];
+  const cams: string[] = d.cameras || [];
+  const [phase, setPhase] = useState<string>(parts[0]?.phase ?? "");
+  const [cam, setCam] = useState<string>("");
+  const [ta, setTa] = useState("");
+  const [tb, setTb] = useState("");
+  const [posting, setPosting] = useState(false);
+  const [err, setErr] = useState<any>(null);
+  const say = useToast();
+  const part = parts.find((p) => p.phase === phase) || parts[0];
+  const k4 = part?.k4 || { available: false, problems: ["the hub's 4K could not be checked"], cams: {} };
+  const camOk = (c: string) => !!k4.cams?.[c]?.available;
+  useEffect(() => {                     // the first camera the hub holds, once the answer is in
+    if (!cam || !camOk(cam)) {
+      const first = cams.find(camOk);
+      if (first && first !== cam) setCam(first);
+    }
+  }, [phase, d]);                       // eslint-disable-line react-hooks/exhaustive-deps
+  const frames: number = part?.frames || 0;
+  const fa = parseAt(ta, fps, false, frames);
+  const fb = parseAt(tb, fps, true, frames);
+  const usable = !!k4.available;
+  const bpf = k4.cams?.[cam]?.bytes_per_frame as number | undefined;
+  const len = fa != null && fb != null && fb > fa ? fb - fa : null;
+  // the camera's windows the typed stretch touches (padded as the job pads it: the locks sit a few frames off)
+  const camWins: any[] = k4.cams?.[cam]?.windows || [];
+  const touched = len != null ? camWins.filter((w) => w.lo != null && w.hi != null && w.lo < fb! + 90 && w.hi > fa! - 90) : [];
+  const goneWins = touched.filter((w) => !w.ok);
+  const untils = (len != null ? touched : camWins).filter((w) => w.ok && w.until).map((w) => w.until as string).sort();
+  // "kept until" for the typed stretch only when it can be taken; the part's earliest date before a stretch is typed
+  const keptUntil = len != null ? (goneWins.length || !touched.length ? null : untils[0]) : (untils[0] || k4.available_until);
+  let why = "";
+  if (!part) why = "This run has no part to take the 4K from.";
+  else if (!usable) why = "The 4K of this part cannot be taken now: see why above.";
+  else if (busy) why = "A slice is being made. One at a time: this one can start when it is done.";
+  else if (!cam) why = "Choose the camera.";
+  else if (!camOk(cam)) why = k4.cams?.[cam]?.problem || `The hub holds no 4K of ${cam} for this part.`;
+  else if (!ta.trim() || !tb.trim()) why = "Type the start and the end: mm:ss on the part's clock, or m<frame> (the frame inspect_rig shows).";
+  else if (fa == null) why = "The start is not a time: mm:ss (12:04 or 12:04.5) or m<frame> (m21640).";
+  else if (fb == null) why = "The end is not a time: mm:ss (12:09 or 12:09.5) or m<frame> (m21790).";
+  else if (fb <= fa) why = "The end must come after the start.";
+  else if (fa < 0 || fb > frames) why = `The part is ${mmss(frames / fps)} long (frames 0 - ${frames - 1}).`;
+  else if (!touched.length) why = `No 4K of ${cam} covers this stretch.`;
+  else if (goneWins.length) why = `The 4K of ${cam} is no longer in the hub for ${goneWins.map((w) => w.window).join(", ")}: this stretch cannot be taken.`;
+  const ok = !why;
+  const folder = ok ? `${d.run}_${part.word}_${folderPart(Math.floor(fa! / fps))}-${folderPart(roundEven(fb! / fps))}_m${fa}-m${fb! - 1}_${cam}_4k` : "";
+
+  async function go() {
+    if (!ok) return;
+    setPosting(true); setErr(null);
+    try {
+      const r = await post(`/api/games/${slug}/slices`, { phase: part.phase, from_f: fa, to_f: fb, kind: "4k", camera: cam });
+      say(`Getting the 4K of ${cam}, ${part.label.toLowerCase()} ${startTxt(fa!, fps)}-${endTxt(fb!, fps)}`, "ok");
+      onStarted(r.job);
+    } catch (e) { setErr(e); } finally { setPosting(false); }
+  }
+
+  return (
+    <Card title="4K of one camera" hint="the camera's own 4K recording, nothing re-encoded -- for the numbers the 720p cannot show"
+      right={usable ? <span className="pill ok-soft">4K in the hub</span> : <span className="pill warn">Not available</span>}>
+      {!usable && (
+        <div className="note warn small">
+          <b>The 4K of {part?.label?.toLowerCase() || "this part"} cannot be taken now.</b>
+          {(k4.problems || []).length > 0 && <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{k4.problems.map((p: string, i: number) => <li key={i}>{p}</li>)}</ul>}
+        </div>
+      )}
+      {usable && keptUntil && (
+        <div className="muted small">{len != null ? "This stretch's 4K is" : "The 4K is"} kept in the hub until {dateLong(keptUntil)}, {clock(keptUntil)}; after that it greys out.</div>
+      )}
+      <div className="row" style={{ alignItems: "flex-end", flexWrap: "wrap", opacity: usable ? 1 : 0.55 }}>
+        <div style={{ width: 170 }}>
+          <Field label="Part">
+            <select className="select" value={phase} disabled={!usable && parts.length < 2} onChange={(e) => { setPhase(e.target.value); setErr(null); }}>
+              {parts.map((p) => <option key={p.phase} value={p.phase}>{p.label}</option>)}
+            </select>
+          </Field>
+        </div>
+        <div style={{ width: 150 }}>
+          <Field label="Camera">
+            <select className="select" value={cam} disabled={!usable} onChange={(e) => { setCam(e.target.value); setErr(null); }}>
+              {!cam && <option value="">Choose…</option>}
+              {cams.map((c) => <option key={c} value={c} disabled={!camOk(c)}>{c}{k4.cams?.[c] && !camOk(c) ? " (not in the hub)" : ""}</option>)}
+            </select>
+          </Field>
+        </div>
+        <div style={{ width: 130 }}>
+          <Field label="Start">
+            <input className={`input mono ${ta && fa == null ? "bad" : ""}`} value={ta} placeholder="12:04 or m21640" disabled={!usable}
+              onChange={(e) => { setTa(e.target.value); setErr(null); }} />
+          </Field>
+        </div>
+        <div style={{ width: 130 }}>
+          <Field label="End">
+            <input className={`input mono ${tb && fb == null ? "bad" : ""}`} value={tb} placeholder="12:09 or m21790" disabled={!usable}
+              onChange={(e) => { setTb(e.target.value); setErr(null); }} />
+          </Field>
+        </div>
+        <div className="field" style={{ minWidth: 70 }}>
+          <span className="lbl">Length</span>
+          <span className="tnum" style={{ padding: "8px 0" }}>{len != null ? `${(len / fps).toFixed(1)} s` : "—"}</span>
+        </div>
+        <div className="field" style={{ minWidth: 80 }}>
+          <span className="lbl">Download</span>
+          <span className="tnum" style={{ padding: "8px 0" }}>{len != null && bpf ? `about ${bytes(bpf * (len + 30))}` : "—"}</span>
+        </div>
+        <button className="btn" disabled={!ok || posting} onClick={go}>{posting ? "Starting…" : "Get the 4K"}</button>
+      </div>
+      {why ? <p className="muted small">{why}</p>
+        : <p className="muted small">It lands as <span className="mono">{folder}</span> in the slices folder: <span className="mono">{cam}_4k.mp4</span> (HEVC -- VLC plays it), each frame's m&lt;frame&gt; on its subtitle line and in frames.csv.</p>}
+      <ErrorNote error={err} />
+    </Card>
+  );
+}
+
 function JobPanel({ job, fps, slug }: { job: any; fps: number; slug: string }) {
   const live = LIVE.includes(job.state);
   const [cancelling, setCancelling] = useState(false);
@@ -367,10 +509,12 @@ function JobPanel({ job, fps, slug }: { job: any; fps: number; slug: string }) {
     } catch (e: any) { say(e.message, "bad"); } finally { setCancelling(false); }
   }
   const res = job.result;
-  const title = live ? "Making the slice" : job.state === "done" ? "The slice is ready" : job.state === "failed" ? "The slice failed" : "The slice was cancelled";
+  const k4 = job.kind === "4k";
+  const what = k4 ? "4K video" : "slice";
+  const title = live ? `Making the ${what}` : job.state === "done" ? `The ${what} is ready` : job.state === "failed" ? `The ${what} failed` : `The ${what} was cancelled`;
   return (
     <Card id="slice-job" className="sb-job" title={title}
-      hint={`${job.label} · ${startTxt(job.from_f, fps)}-${endTxt(job.to_f, fps)}`}
+      hint={`${k4 ? `${job.camera} 4K · ` : ""}${job.label} · ${startTxt(job.from_f, fps)}-${endTxt(job.to_f, fps)}`}
       right={<>{live && <button className="btn quiet sm" disabled={cancelling} onClick={cancel}>{cancelling ? "Cancelling…" : "Cancel"}</button>}<Pill state={job.state} /></>}>
       {live && (
         <div className="col" style={{ gap: 4 }}>
@@ -378,7 +522,19 @@ function JobPanel({ job, fps, slug }: { job: any; fps: number; slug: string }) {
           {last && <div className="muted small mono" style={{ overflowWrap: "anywhere" }}>{last}</div>}
         </div>
       )}
-      {job.state === "done" && res && (
+      {job.state === "done" && res && k4 && (
+        <div className="col">
+          <div className="field"><span className="lbl">The video</span><div className="sb-cmd"><Code text={res.video_host_path || ""} wrap /></div></div>
+          <div className="field"><span className="lbl">The folder</span><div className="sb-cmd"><Code text={res.host_path} wrap /></div></div>
+          <p className="muted small">
+            {res.frames != null && <>{res.frames.toLocaleString()} frames of 4K{res.size_bytes != null ? `, ${bytes(res.size_bytes)}` : ""}. </>}
+            HEVC, the camera's own recording: play it in VLC. {res.subtitles === false
+              ? "Each frame's m<frame> is in the .srt beside it and in frames.csv."
+              : "Each frame's m<frame> -- the frame inspect_rig shows for this camera -- is on its subtitle line (VLC: V toggles it) and in frames.csv."}
+          </p>
+        </div>
+      )}
+      {job.state === "done" && res && !k4 && (
         <div className="col">
           <div className="field"><span className="lbl">The folder</span><div className="sb-cmd"><Code text={res.host_path} wrap /></div></div>
           {res.inspect
@@ -447,17 +603,18 @@ function YourSlices({ d, fps, slug, busy, job }: { d: any; fps: number; slug: st
             ) : (
               <tr key={s.name}>
                 <td className="mono small">{s.name}</td>
-                <td>{s.label}</td>
+                <td>{s.label}{s.kind === "4k" && <> · <b>4K</b> {s.camera}</>}</td>
                 <td className="tnum nowrap">{startTxt(s.from_f, fps)}-{endTxt(s.to_f, fps)}</td>
                 <td className="tnum">{mmss(s.seconds ?? (s.to_f - s.from_f) / fps)}</td>
                 <td className="num nowrap">{bytes(s.size_bytes)}</td>
                 <td className="muted small nowrap">{clock(s.made, true)}</td>
-                <td>{s.inspect ? "yes" : <span className="muted">no</span>}</td>
+                <td>{s.kind === "4k" ? <span className="muted">4K video</span> : s.inspect ? "yes" : <span className="muted">no</span>}</td>
                 <td>
                   <div className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
                     <CopyButton text={s.host_path} label="Folder" />
-                    {s.inspect && <CopyButton text={s.commands?.inspect_rig || ""} label="inspect_rig" />}
-                    <CopyButton text={s.commands?.scrubviz || ""} label="scrubviz" />
+                    {s.kind === "4k" && s.video_host_path && <CopyButton text={s.video_host_path} label="Video" />}
+                    {s.kind !== "4k" && s.inspect && <CopyButton text={s.commands?.inspect_rig || ""} label="inspect_rig" />}
+                    {s.kind !== "4k" && <CopyButton text={s.commands?.scrubviz || ""} label="scrubviz" />}
                   </div>
                 </td>
                 <td><button className="btn quiet sm" onClick={() => setDel(s)}>Delete</button></td>

@@ -37,6 +37,11 @@ async def lifespan(app: FastAPI):
                 db.migrate()
         except Exception as e:     # noqa: BLE001 -- the setup page shows the reason
             log.warning("database not ready: %s", e)
+    try:                           # what a restart left of a slice job (no job can be live yet)
+        from .services import slices
+        await asyncio.to_thread(slices.sweep_orphans, True)
+    except Exception as e:         # noqa: BLE001 -- never fail the start-up over a leftover folder
+        log.warning("slice sweep failed: %s", e)
     if not app.state.no_sync:
         task = asyncio.create_task(_sync_loop(app))
     yield

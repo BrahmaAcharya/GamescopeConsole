@@ -225,6 +225,23 @@ the two fixture ids are needed. A rebuild picks up the console fixes (no new mig
   without .mp4); the two classifier-refused CV delivery fixes; the same-body agreement number + shift-sensitive paint
   score (designs owed).
 
+### 8 Oct, thread 2: THE 4K SLICE (built)
+- The user: "When I get the slice, most of the time I am not able to get the jersey numbers" -> a 4K option. Rulings:
+  "specific to the 4k videos. One camera at a time with a start and end"; NO length limit ("I might have to trace the
+  player back"); greyed out once the hub's 4K is gone; "just have one place where I can select this and download".
+  The user checked: c19's 4K windows and halves are in the hub (expiry ~29-30 Oct).
+- Built, app only (no CV change): `services/slice4k.py` + the "4K of one camera" card. The stretch is cut from the
+  hub's 4K window files on each owning window's MEASURED lock, as ONE continuous recording (keyframe lead, a piece per
+  window file, stream copy, the ingest's concat listing) muxed with a per-frame subtitle (`m<frame>`, both numbers at
+  a backward lock step, `~` = estimated) + frames.csv + SLICE.txt + slice.json (kind 4k). The lock is read without a
+  world pull (app windows -> laptop pulls -> one checkpoint member via the tar index, cached). Folder names carry the
+  exact half frames. Sparse 4K mirrors keyed by object key + (size, ETag) stamp; store rebuilt every 4 min; free-space
+  check; viewer-held earlier slice found before the download; a late grab keeps the build as `<name>_new-<token>`;
+  restart orphans swept at startup / each 4K job. Availability per window, greyed per typed stretch.
+- Reviewed (20 agents: 15 confirmed, all fixed + pinned) + the fixes re-checked (3 agents: 10 follow-ups, all fixed
+  + pinned). Tests: app 120 (tests/test_slice4k.py 26, incl. real H.264 cuts pixel-exact by framemd5, cue timing by framecrc, and the real GoPro
+  HEVC rehearsal window). **The first live 4K slice is the user's** (rebuild the container, Ctrl+F5).
+
 **Still the user's (never mine).** Route A (an org Identity Center console user + the operator permission set)
 when the admin is back; move `MinimumCommands.txt` out of the CV checkout (the container sees it via /cv); the c19 /
 smp hub expiry (~29 Oct); every AWS / S3 / Drive action (I hand commands, the user runs them).

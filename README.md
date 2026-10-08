@@ -142,6 +142,14 @@ New game has two front doors, **Full game** and **Small clip**; the journey is t
   it is. The page then shows the two lines that open it in inspect_rig and scrubviz; you run them in PowerShell.
   A part can be sliced while its delivered data zip and 720p videos are in the hub (30 days; the page says until
   when, a full game's sample counting too). One slice runs at a time.
+- **4K of one camera** (on the Slice tab, below the parts): for the jersey numbers the 720p cannot show. Pick the
+  part, the camera, a start and an end -- mm:ss (or mm:ss.s) on the part's clock, or `m<frame>`, the frame inspect_rig
+  shows (an end frame is included) -- any length. The app cuts that camera's own 4K recording out of the hub's window
+  files (stream copy, nothing re-encoded) on the frame-lock the data was built on, and puts each frame's `m<frame>` on
+  a subtitle line (VLC shows it; `V` toggles) and in `frames.csv`. It lands as
+  `SLICES_ROOT\<run>\<run>_<part>_<mm>m<ss>-<mm>m<ss>_m<first>-m<last>_<camera>_4k\<camera>_4k.mp4` (HEVC: VLC plays
+  it). The size is shown before you start (about 5.6 MB a second of one camera); the download resumes from the app's
+  cache after a cancel or a failure. The card greys out a stretch whose 4K the hub no longer holds (its 30 days).
 
 ## The pipeline side
 

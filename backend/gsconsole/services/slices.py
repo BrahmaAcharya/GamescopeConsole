@@ -183,7 +183,7 @@ def timeline(s: Session, run: models.Game, plans: list | None = None) -> dict:
     for p in parts:
         p.pop("h0")
     return {"run": run.slug, "role": role, "fps": cv.mod("fetch_clip").FPS, "max_frames": MAX_FRAMES,
-            "reference": plans[0].get("reference"), "parts": parts}
+            "reference": plans[0].get("reference"), "cameras": sorted(plans[0].get("offsets") or {}), "parts": parts}
 
 
 # ── what the hub holds ───────────────────────────────────────────────────────────────────────
@@ -275,7 +275,13 @@ def availability_for(cs, env, run: models.Game, plans: list) -> dict:
     if hit and hit[0] > time.monotonic():
         return copy.deepcopy(hit[1])
     try:
-        av = availability(hub_for(env, cs), run, plans)
+        store = hub_for(env, cs)
+        av = availability(store, run, plans)
+        from . import slice4k
+        k4 = slice4k.availability(store, plans)          # one listing per match: the 4K window files, until when
+        for ph, a in av.items():
+            a["k4"] = k4.get(ph) or {"available": False, "problems": ["the hub holds no 4K video of this part"],
+                                     "available_until": None, "cams": {}}
         with _AV_LOCK:
             _AV_CACHE[key] = (time.monotonic() + AV_TTL_S, av)
         return copy.deepcopy(av)
@@ -287,7 +293,8 @@ def availability_for(cs, env, run: models.Game, plans: list) -> dict:
         if expired(e):
             raise
         why = f"the hub could not be read: {plain_error(e)}"
-    return {ph: {"available": False, "problems": [why], "zip_version": None, "available_until": None} for ph in phases}
+    return {ph: {"available": False, "problems": [why], "zip_version": None, "available_until": None,
+                 "k4": {"available": False, "problems": [why], "available_until": None, "cams": {}}} for ph in phases}
 
 
 def expired(e: BaseException) -> bool:
@@ -398,6 +405,9 @@ class Job:
     cancel_asked: threading.Event = field(default_factory=threading.Event)
     touched: bool = False                       # fetch() was called: the slice folder may hold a half-made slice
     prior_clip: tuple | None = None             # an earlier slice of this name before fetch(): its clip.json stamp
+    kind: str = "720p"                          # "720p" = the four cameras + data + inspect world; "4k" = slice4k
+    camera: str | None = None                   # a 4K slice's one camera
+    placing: bool = False                       # a 4K job is swapping its build into place (under _LOCK)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def note(self, msg="") -> None:
@@ -416,14 +426,22 @@ class Job:
             lines = list(self.lines)
         iso = lambda t: t.isoformat() if t else None      # noqa: E731
         return {"id": self.id, "run": self.run, "phase": self.phase, "label": self.label, "name": self.name,
+                "kind": self.kind, "camera": self.camera,
                 "from_f": self.from_f, "to_f": self.to_f, "state": self.state, "stage": self.stage,
-                "stage_label": stage_label(self.stage), "log": lines, "error": self.error, "result": self.result,
-                "started": iso(self.started), "ended": iso(self.ended)}
+                "stage_label": stage_label(self.stage, self.kind), "log": lines, "error": self.error,
+                "result": self.result, "started": iso(self.started), "ended": iso(self.ended)}
 
 
-def stage_label(stage: str | None) -> str:
+def _stages(kind: str | None) -> dict:
+    if kind == "4k":
+        from . import slice4k
+        return slice4k.STAGES
+    return STAGES
+
+
+def stage_label(stage: str | None, kind: str | None = None) -> str:
     """A stage key in the operator's words (the page shows this; `stage` stays the machine key)."""
-    return STAGES.get(stage) or STAGE_WORDS.get(stage) or str(stage or "")
+    return _stages(kind).get(stage) or STAGE_WORDS.get(stage) or str(stage or "")
 
 
 _JOBS: dict[str, Job] = {}
@@ -452,8 +470,9 @@ def latest_job(run: str) -> Job | None:
 
 
 def _busy_line(j: Job) -> str:
-    return (f"another slice is running ({j.run} {j.label} {_mmss(j.from_f)}-{_mmss(j.to_f, True)}) -- one at a time: "
-            "wait for it or cancel it")
+    what = f"the 4K of {j.camera}, " if j.kind == "4k" else ""
+    return (f"another slice is running ({what}{j.run} {j.label} {_mmss(j.from_f)}-{_mmss(j.to_f, True)}) -- one at a "
+            "time: wait for it or cancel it")
 
 
 def reruns_of(s: Session, run: models.Game) -> dict[str, int]:
@@ -465,8 +484,12 @@ def reruns_of(s: Session, run: models.Game) -> dict[str, int]:
     return out
 
 
-def prepare(s: Session, run: models.Game, env, cs, phase: str, from_f: int, to_f: int) -> Job:
-    """A validated job, not started. LookupError (nothing to slice) / ValueError (the range) -> 404 / 400."""
+def prepare(s: Session, run: models.Game, env, cs, phase: str, from_f: int, to_f: int, kind: str = "720p",
+            camera: str | None = None) -> Job:
+    """A validated job, not started. LookupError (nothing to slice) / ValueError (the range) -> 404 / 400.
+    kind "4k" = one camera's 4K video (slice4k): any length inside the part (the user's ruling: no cap)."""
+    if kind not in ("720p", "4k"):
+        raise ValueError(f"no slice kind {kind!r} -- 720p or 4k")
     plans = plans_of(s, run)
     if plans is None:
         raise LookupError(no_plan(s, run))
@@ -480,14 +503,23 @@ def prepare(s: Session, run: models.Game, env, cs, phase: str, from_f: int, to_f
         raise ValueError("the slice ends before it starts")
     if from_f < 0 or to_f > part["frames"]:
         raise ValueError(f"the slice must lie inside {part['label']} (00:00 - {_mmss(part['frames'])})")
-    if to_f - from_f > MAX_FRAMES:
-        raise ValueError(f"a slice is at most 10 minutes -- this one is {_mmss(to_f - from_f)}")
+    if kind == "4k":
+        cams = sorted(plans[0].get("offsets") or {})
+        if camera not in cams:
+            raise ValueError(f"no camera {camera!r} in {run.slug} -- it has {', '.join(cams) or 'none'}")
+        from . import slice4k
+        name = slice4k.folder_name(run.slug, part["word"], from_f, to_f, camera)
+    else:
+        if to_f - from_f > MAX_FRAMES:
+            raise ValueError(f"a slice is at most 10 minutes -- this one is {_mmss(to_f - from_f)}")
+        camera, name = None, folder_name(run.slug, part["word"], from_f, to_f)
     env_snap = SimpleNamespace(id=env.id, bucket=env.bucket, store_prefix=env.store_prefix, region=env.region,
                                pulls_root=env.pulls_root)
     return Job(id=secrets.token_hex(6), run=run.slug, role=role, game_id=run.id, phase=phase,
                label=part["label"], word=part["word"], from_f=from_f, to_f=to_f,
-               name=folder_name(run.slug, part["word"], from_f, to_f), plans=plans, reruns=reruns_of(s, run),
-               env=env_snap, session=cs, actor=cs.identity.arn if getattr(cs, "identity", None) else None)
+               name=name, plans=plans, reruns=reruns_of(s, run),
+               env=env_snap, session=cs, actor=cs.identity.arn if getattr(cs, "identity", None) else None,
+               kind=kind, camera=camera)
 
 
 def launch(job: Job) -> Job:
@@ -527,7 +559,7 @@ def _stage(job: Job, name: str, need_session: bool = True) -> None:
     if need_session and not job.session.alive:
         raise SessionExpired(EXPIRED)
     job.stage = name
-    job.note(f"== {STAGES.get(name, name)}")
+    job.note(f"== {_stages(job.kind).get(name, name)}")
 
 
 def _clip_stamp(d: Path) -> tuple | None:
@@ -574,6 +606,17 @@ def _put_back(job: Job, d: Path, tomb: Path | None, ok: bool) -> None:
 
 
 def _run(job: Job) -> None:
+    if job.kind == "4k":
+        try:
+            from . import slice4k
+            slice4k.run(job)
+        except BaseException as e:  # noqa: BLE001 -- the belt: a job thread never ends 'queued' / 'running'
+            if job.state in ("queued", "running"):
+                job.state, job.error = "failed", f"{type(e).__name__}: {e}"
+                job.note(f"failed: {job.error}")
+                _audit_end(job)
+                job.ended = models.now()
+        return
     d = config.slices_dir() / job.run / job.name
     job.state, job.started = "running", models.now()
     fetched, tomb = False, None
@@ -646,7 +689,8 @@ def _audit_end(job: Job) -> None:
         with db.session() as s:
             audit(s, job.actor, f"slice.{job.state}", entity="slice", entity_id=job.id, game_id=job.game_id,
                   details={"phase": job.phase, "from_f": job.from_f, "to_f": job.to_f, "name": job.name,
-                           "result": job.result}, outcome="error" if job.state == "failed" else "ok",
+                           "kind": job.kind, "camera": job.camera, "result": job.result},
+                  outcome="error" if job.state == "failed" else "ok",
                   error=job.error)
     except Exception:              # noqa: BLE001 -- auditing must never mask the job's own state
         pass
@@ -926,10 +970,16 @@ def _slice_row(run: str, d: Path, fps: float) -> dict | None:
         meta = json.loads((d / "slice.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         meta = None
+    kind, camera, video = "720p", None, None
     if isinstance(meta, dict):
         f0, f1 = meta.get("from_f"), meta.get("to_f")
         label, phase, made = meta.get("part") or "", meta.get("phase"), meta.get("made") or _utc_mtime(d / "slice.json")
-        inspect, cmd, incomplete = (d / "inspect.json").exists(), commands(host, d.name), False
+        if meta.get("kind") == "4k":            # one camera's 4K video: no viewer lines, the video's path instead
+            kind, camera = "4k", meta.get("camera")
+            video = host_path(run, d.name, meta.get("video") or "")
+            inspect, cmd, incomplete = False, None, False
+        else:
+            inspect, cmd, incomplete = (d / "inspect.json").exists(), commands(host, d.name), False
     else:
         try:
             info = json.loads((d / "clip.json").read_text())
@@ -944,7 +994,8 @@ def _slice_row(run: str, d: Path, fps: float) -> dict | None:
             return None
     return {"run": run, "name": d.name, "label": label, "phase": phase, "from_f": f0, "to_f": f1,
             "seconds": _seconds(f0, f1, fps), "size_bytes": _size(d), "made": made, "inspect": inspect,
-            "host_path": host, "commands": cmd, "incomplete": incomplete}
+            "host_path": host, "commands": cmd, "incomplete": incomplete, "kind": kind, "camera": camera,
+            "video_host_path": video}
 
 
 def list_slices(run: str | None = None) -> list[dict]:
@@ -959,7 +1010,7 @@ def list_slices(run: str | None = None) -> list[dict]:
     out = []
     for r in runs:
         for d in _subdirs(base / r):
-            if live is not None and live.run == r and live.name == d.name:
+            if _guards(live, r, d.name):
                 continue
             row = _slice_row(r, d, fps)
             if row is not None:
@@ -982,7 +1033,7 @@ def delete_slice(run: str, name: str) -> Path:
         raise LookupError(f"no slice {name!r} in {run}")
     with _LOCK:
         live = _live_locked()
-        if live is not None and live.run == run and live.name == d.name:
+        if _guards(live, run, d.name):
             raise Busy(f"{name} is being made right now -- cancel the slice first")
         tomb = root / f"{TOMB}{d.name}-{secrets.token_hex(6)}"
         try:
@@ -999,21 +1050,48 @@ def delete_slice(run: str, name: str) -> Path:
     return d
 
 
-def _sweep_tombstones() -> int:
-    """Remove every <slices>/<run>/.deleting-* a delete could not finish; one still held open stays (logged)."""
+def _guards(live, run: str, name: str) -> bool:
+    """The live job owns this folder: a 720p job rebuilds <name> in place for its whole run; a 4K job builds in a
+    hidden .making- folder and touches <name> only while it swaps its build in (job.placing) -- until then the earlier
+    slice of the same stretch stays listed and deletable."""
+    return (live is not None and live.run == run and live.name == name
+            and (live.kind != "4k" or bool(getattr(live, "placing", False))))
+
+
+def _sweep(prefixes: tuple) -> int:
     freed = 0
     for rd in _subdirs(config.slices_dir()):
         try:
             with os.scandir(rd) as it:
-                tombs = [Path(e.path) for e in it if e.name.startswith(TOMB)]
+                tombs = [Path(e.path) for e in it if e.name.startswith(prefixes)]
         except OSError:
             continue
         for t in tombs:
             try:
                 freed += remove_tree(t)
             except OSError as e:
-                log.warning("slice tombstone %s/%s stays: %s", rd.name, t.name, e)
+                log.warning("slice leftover %s/%s stays: %s", rd.name, t.name, e)
     return freed
+
+
+def sweep_orphans(include_tombs: bool = False) -> int:
+    """What a restart left: every <slices>/<run>/.making-* (a 4K slice cut short -- its thread died with the process)
+    and everything under slice_work_dir()/tmp4k; with include_tombs, the .deleting-* tombstones too. Never the
+    caches or the pulled windows (a retry resumes from them). Call it only while no slice job is live: at startup,
+    at a 4K job's start (one job at a time), from Clear the slice cache. -> bytes freed."""
+    from .slice4k import MAKING
+    freed = _sweep((MAKING, TOMB) if include_tombs else (MAKING,))
+    try:
+        freed += remove_tree(config.slice_work_dir() / "tmp4k")
+    except OSError as e:
+        log.warning("slice tmp4k stays: %s", e)
+    return freed
+
+
+def _sweep_tombstones() -> int:
+    """Remove every <slices>/<run>/.deleting-* a delete could not finish, and what a restart left (sweep_orphans);
+    one still held open stays (logged)."""
+    return sweep_orphans(include_tombs=True)
 
 
 def clear_cache() -> int:
@@ -1029,7 +1107,8 @@ def clear_cache() -> int:
         _CLEARING["on"] = True
     try:
         work = config.slice_work_dir()
-        return remove_tree(work / "cache") + remove_tree(work / "windows") + _sweep_tombstones()
+        return (remove_tree(work / "cache") + remove_tree(work / "cache4k") + remove_tree(work / "sync4k")
+                + remove_tree(work / "windows") + _sweep_tombstones())
     finally:
         with _LOCK:
             _CLEARING["on"] = False

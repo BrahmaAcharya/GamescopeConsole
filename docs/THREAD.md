@@ -314,3 +314,9 @@ alone); CV match suites 62 passed. Preview: a scratch console (SQLite, fake box 
 confirm, the toast and the "asked to shut down" state on Copy; the strip on Calibration; no console errors.
 **The user's next:** rebuild the container (`$env:AWS_DIR = "D:\Gamescope\Keys\console"` then
 `docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build`), Ctrl+F5, then Copy.
+**nextgame-1b (10-11 Oct) -- gaps found on the calibration leg, NOT built (the user's call; CV HANDOFF nextgame-1b):**
+the calibration rig template (`services/calibration.rig_template`) omits `ocr_backend: none`, `ground_fit: true` and a
+`cache_dir` in the folder (c19's rig had them; the fleet keeps ocr_backend / ground_fit from the uploaded rig.json) --
+the upload should warn when they are missing; the video-links script asks its folder by `Read-Host`, which swallows the
+next pasted line (bake the page's folder in, and `$ProgressPreference = 'SilentlyContinue'` for speed); the app should
+run 8b + 9c of the calibration clip on a GPU box itself (design first). eve's rig.json was hand-fixed.

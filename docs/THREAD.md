@@ -285,3 +285,32 @@ smp hub expiry (~29 Oct); every AWS / S3 / Drive action (I hand commands, the us
 enforced); e-mail on finish / failure; the AWS bill into the cost model; server-side preflight on the calibration
 upload; per-file copy progress beyond the rclone stats line; Settings -> Check the environment + its two fixes;
 the first live copy / re-run from 9h on AWS.
+
+### 10 Oct, nextgame-1: THE FIRST LIVE COPY (game `eve`) -- four gaps found and fixed
+The next game through the app (CV docs/NEXT_GAME_THREAD_PROMPT.md): `eve` = Everton_08_Oct, 4 GoPros CAM1-4 in Drive
+(service-account mode: the app lists the chapters itself), pitch 104 x 68. The first live Copy failed four ways:
+1. **Disk**: Copy asked 100 GB, the machine image's root snapshot is 120 GB (AWS refused RunInstances). Now Copy
+   defaults to 200 GB and `fleet._run_instance` raises ANY launch to the image's own root size (`image_root_gb`,
+   DescribeImages, cached per image).
+2. **Secrets**: the ingest role could not read `gamescope/sources/eve/drive` -- Settings' "Ingest role can read console
+   secrets" was amber; its Fix needs IAM rights the operator role does not have (by design). The user ran the same
+   policy (`gamescope-ingest-secrets`) with the admin profile; the item is green.
+3. **rclone CreateBucket 403**: CV `match_ingest.copy_chapters` sets `RCLONE_CONFIG_HUB_NO_CHECK_BUCKET=true`.
+4. **The stale log**: every box of a match writes ONE log key (`ingest/ingest.log`), the 15 s sync read the LAST box's
+   `EXIT` before the new box's first push and failed the new run (eve's second copy). Now every launch keeps the
+   previous log beside it (`ingest-<LastModified>.log`, `fleet.fresh_log`) and starts a one-line log naming the new box.
+Plus (the user: "we should clearly show these stuff in the app"): **THE FAILED BOX + "Shut it down"**. A failed box is
+held 45 min for a look; the user-data's hold now polls for a STOP NOTE (`<prefix>/<match>/boxes/stop-<instance id>`,
+IMDSv2 instance id) and powers off when the app writes it -- no new IAM (the operator role still never terminates).
+Boxes launched with the poll carry the tags `gamescope:stop-note` + `gamescope:match`; older boxes get the terminal
+command instead. `services/boxes.py` (view / describe / explain / stop) + `api/boxes.py` (GET `/api/games/{slug}/boxes`,
+POST `.../boxes/{iid}/stop`, refused for a box still working or an untagged one) + `components/BoxesUp.tsx` on Copy,
+Calibration (ingest) and Ship (delivery). A launch refused because a box is up now says which box, whose run, failed
+when, held until when, and where to shut it down (`fleet.BoxBusy` worded by `boxes.explain`). The Copy page no longer
+says the calibration clip can be cut during the copy: ONE ingest box at a time (copy, calibration clip and cut share
+the match's log and config keys).
+Tests: app 140 passed (tests/test_boxes.py 5 new; one slice test flaked once in a full run and passed on the re-run and
+alone); CV match suites 62 passed. Preview: a scratch console (SQLite, fake box list, port 8097) -- the strip, the
+confirm, the toast and the "asked to shut down" state on Copy; the strip on Calibration; no console errors.
+**The user's next:** rebuild the container (`$env:AWS_DIR = "D:\Gamescope\Keys\console"` then
+`docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build`), Ctrl+F5, then Copy.

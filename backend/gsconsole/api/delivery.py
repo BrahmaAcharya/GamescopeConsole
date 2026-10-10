@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import cv, models
 from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
-from ..services import fleet
+from ..services import boxes, fleet
 
 router = APIRouter(tags=["delivery"])
 UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -141,7 +141,7 @@ def upload(slug: str, body: UploadIn, cs=Depends(require_session), s: Session = 
         r = fleet.launch_deliver(env, sess, g.slug, mode="upload", fixture=fid, halves=body.half, itype=body.itype)
     except (RuntimeError, ValueError) as e:
         fail_audit("delivery.upload", cs, e, entity="game", entity_id=g.id, game_id=g.id)
-        raise HTTPException(400, str(e)) from e
+        raise HTTPException(400, boxes.explain(s, sess.client("ec2", region_name=env.region), e)) from e
     zipv = hub["zips"][body.half][-1]
     run = models.Run(game_id=g.id, kind="deliver", match=g.slug, label=f"Upload {body.half}", state="running",
                      instance_id=r["instance_id"], started_at=models.now(),

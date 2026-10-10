@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../../lib/api";
 import { bytes, dateLong } from "../../lib/format";
 import { BoxRun } from "../../components/BoxRun";
+import { BoxesUp } from "../../components/BoxesUp";
 import { Card, Checklist, Code, ErrorNote, Field, Loading, Pill, useToast } from "../../components/ui";
 import { IFolder } from "../../components/icons";
 import { Moments } from "./Marks";
@@ -96,7 +97,8 @@ export default function Calibration({ game }: { game: any }) {
           </div>
           <div className="row"><button className="btn" disabled={busy === "cut" || state === "sample_running"} onClick={cut}>{state === "sample_running" ? "Cutting…" : cal?.sample?.start && Object.keys(cal.sample.start).length ? "Cut a new calibration clip" : "Cut the calibration clip"}</button>
             <span className="muted small">Uses each camera's shared moment (the first kick-off) for the coarse clock.</span></div>
-          {sampleRun && <BoxRun run={sampleRun} stages={[{ code: "census", name: "Read the file indexes", what: "The chapters the sample needs" }, { code: "cut", name: "Cut the calibration clip", what: "Every camera on the same moment, proved" }]} />}
+          <BoxesUp game={game} kind="ingest" skip={[sampleRun?.id]} />
+          {sampleRun &&<BoxRun run={sampleRun} stages={[{ code: "census", name: "Read the file indexes", what: "The chapters the sample needs" }, { code: "cut", name: "Cut the calibration clip", what: "Every camera on the same moment, proved" }]} />}
         </Card>
 
         <Card className="s6" title="2 · Download it">

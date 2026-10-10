@@ -8,9 +8,11 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 from .. import config, cv
@@ -21,6 +23,94 @@ TYPE_VCPUS = {"g6.xlarge": 4, "g5.xlarge": 4, "g6.2xlarge": 8, "g5.2xlarge": 8, 
 # Linux on-demand list prices, us-east-1 (USD/h) -- the fallback when the Pricing API is not reachable
 OD_PRICE = {"g6.xlarge": 0.805, "g5.xlarge": 1.006, "g6.2xlarge": 0.978, "g5.2xlarge": 1.212, "g4dn.xlarge": 0.526,
             "g4dn.2xlarge": 0.752, "c6i.8xlarge": 1.36, "m6i.large": 0.096}
+log = logging.getLogger("gsconsole.fleet")
+
+# ── the box hold + the stop note (eve, 10 Oct) ──────────────────────────────────────────────────
+# A box that FAILS is kept HOLD_MIN minutes for a look, then ends itself (shutdown = terminate). The operator's role
+# never terminates an instance, so "Shut it down" leaves a STOP NOTE in the hub (<prefix>/<match>/boxes/stop-<id>);
+# the box polls for it through the hold and powers off. Boxes launched with the note's poll carry STOP_TAG; MATCH_TAG
+# names the match folder the box polls under.
+HOLD_MIN = 45
+BOX_NAMES = {"ingest": "gamescope-ingest", "deliver": "gamescope-deliver"}
+STOP_TAG, MATCH_TAG = "gamescope:stop-note", "gamescope:match"
+
+
+class BoxBusy(RuntimeError):
+    """One ingest (or delivery) box at a time: a launch found one up. The API words it with the box's run."""
+
+    def __init__(self, kind: str, ids: list[str]):
+        self.kind, self.ids = kind, list(ids)
+        super().__init__(f"{'a delivery' if kind == 'deliver' else 'an ingest'} box is already up ({', '.join(ids)}): "
+                         "one at a time -- it has to end first")
+
+
+def stop_key(env, match: str, iid: str) -> str:
+    return f"{env.store_prefix.strip('/')}/{match}/boxes/stop-{iid}"
+
+
+def after_bash(env, match: str, label: str, keep: bool) -> str:
+    """The user-data's last lines: done -> power off; failed -> the hold, ended early by the console's stop note."""
+    if keep:
+        return f"echo '{label} box kept running'"
+    note = stop_key(env, match, "")
+    return f"""if [ $rc -eq 0 ]; then shutdown -h now; else
+    shutdown -h +{HOLD_MIN} "{label} failed (rc $rc): box kept {HOLD_MIN} min"
+    TOK=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
+    IID=$(curl -s -H "X-aws-ec2-metadata-token: $TOK" http://169.254.169.254/latest/meta-data/instance-id)
+    for i in $(seq 1 {HOLD_MIN * 2 + 10}); do
+        if [ -n "$IID" ] && aws s3api head-object --region {env.region} --bucket {env.bucket} --key "{note}$IID" >/dev/null 2>&1; then
+            shutdown -h now "{label}: the console asked to shut down"; break
+        fi
+        sleep 30
+    done
+fi"""
+
+
+def fresh_log(env, sess, match: str, rel: str, iid: str, kind: str) -> str | None:
+    """A new box starts on a clean log. Every box of a match writes ONE log key, and the sync reads it seconds after
+    a launch while the box needs a minute or two to push its first line -- so it judged the new box by the last
+    one's `EXIT` (eve's second copy). The previous log is kept beside it (<name>-<its time>.log, returned) and
+    replaced by one line naming the new box."""
+    s3 = sess.client("s3", region_name=env.region)
+    key = f"{env.store_prefix.strip('/')}/{match}/{rel}"
+    kept = None
+    try:
+        head = s3.head_object(Bucket=env.bucket, Key=key)
+        kept = f"{key[:-4]}-{head['LastModified'].strftime('%Y%m%dT%H%M%S')}.log"
+        s3.copy_object(Bucket=env.bucket, Key=kept, CopySource={"Bucket": env.bucket, "Key": key})
+    except Exception:              # noqa: BLE001 -- no earlier log (the usual first launch)
+        kept = None
+    line = f"[{kind} {time.strftime('%H:%M:%S', time.gmtime())}] launched box {iid}: its own log replaces this line once it boots\n"
+    s3.put_object(Bucket=env.bucket, Key=key, Body=line.encode())
+    return kept
+
+
+def _fresh_log_safe(env, sess, match: str, rel: str, iid: str, kind: str) -> str | None:
+    try:                           # the box is already launched: a log hiccup must not lose its run
+        return fresh_log(env, sess, match, rel, iid, kind)
+    except Exception as e:         # noqa: BLE001
+        log.warning("could not start a fresh log for %s %s: %s", match, rel, e)
+        return None
+
+
+_ROOT_GB: dict[str, int] = {}
+
+
+def image_root_gb(ec2, image_id: str) -> int | None:
+    """The machine image's own root volume (GB): a launch asking for less is refused by AWS ("Volume of size 100GB
+    is smaller than snapshot ..., expect size >= 120GB" -- eve's first copy). None when it cannot be read."""
+    if image_id in _ROOT_GB:
+        return _ROOT_GB[image_id]
+    try:
+        img = ec2.describe_images(ImageIds=[image_id])["Images"][0]
+    except Exception:              # noqa: BLE001
+        return None
+    for m in img.get("BlockDeviceMappings") or []:
+        size = (m.get("Ebs") or {}).get("VolumeSize")
+        if m.get("DeviceName") == img.get("RootDeviceName") and size:
+            _ROOT_GB[image_id] = int(size)
+            return _ROOT_GB[image_id]
+    return None
 
 
 # ── code push (fleet.ps1 Push-Code) ─────────────────────────────────────────────────────────────
@@ -303,8 +393,9 @@ def make_bundle(rig_dir: Path) -> tuple[Path, str]:
 
 def launch_ingest(env, sess, match: str, match_config: dict, bundle: tuple[Path, str], *, plan_only=False,
                   videos=True, itype=INGEST_TYPE, vol_gb=500, keep=False, push=True) -> dict:
-    if _running(env, sess, "gamescope-ingest"):
-        raise RuntimeError("an ingest box is already running (it resumes by itself; terminate it first to relaunch)")
+    busy = _running(env, sess, BOX_NAMES["ingest"])
+    if busy:
+        raise BoxBusy("ingest", busy)
     if not env.queue_camera or not env.queue_fuse:
         raise RuntimeError("the queues are not set -- run the environment check")
     tar, digest = bundle
@@ -322,15 +413,15 @@ def launch_ingest(env, sess, match: str, match_config: dict, bundle: tuple[Path,
     s3.upload_file(str(tar), env.bucket, f"{pre}/{rig_key}")
     s3.put_object(Bucket=env.bucket, Key=f"{pre}/{match}/ingest/match.json", Body=json.dumps(mc, indent=2).encode())
     code = push_code(env, sess) if push else {"key": current_code(env, sess)}
-    after = "echo 'ingest box kept running'" if keep else \
-        'if [ $rc -eq 0 ]; then shutdown -h now; else shutdown -h +45 "ingest failed (rc $rc): box kept 45 min"; fi'
+    after = after_bash(env, match, "ingest", keep)
     ud = f"""#!/bin/bash
 {code_fetch_bash(env)}
 sudo -u ubuntu -H bash /home/ubuntu/CV-perf/cloud/match/ingest_box.sh {match} {env.bucket} {env.region} {env.queue_camera} {env.queue_fuse} {"videos" if videos else "novideos"}; rc=$?
 {after}
 """
-    iid = _run_instance(env, sess, itype, vol_gb, 600, ud, "gamescope-ingest", "ingest")
-    return {"instance_id": iid, "rig_key": rig_key, "code": code, "match_config": mc}
+    iid = _run_instance(env, sess, itype, vol_gb, 600, ud, BOX_NAMES["ingest"], "ingest", match)
+    kept = _fresh_log_safe(env, sess, match, "ingest/ingest.log", iid, "ingest")
+    return {"instance_id": iid, "rig_key": rig_key, "code": code, "match_config": mc, "previous_log": kept}
 
 
 def launch_box_mode(env, sess, match: str, match_config: dict, *, itype="c6i.4xlarge", vol_gb=200, keep=False,
@@ -339,27 +430,29 @@ def launch_box_mode(env, sess, match: str, match_config: dict, *, itype="c6i.4xl
     calibration sample). match_config['mode'] names it; cloud/match/ingest_box.sh branches on it."""
     if match_config.get("mode") not in ("copy", "sample"):
         raise ValueError("launch_box_mode runs copy or sample")
-    if _running(env, sess, "gamescope-ingest"):
-        raise RuntimeError("an ingest box is already running (it resumes by itself; terminate it first to relaunch)")
+    busy = _running(env, sess, BOX_NAMES["ingest"])
+    if busy:
+        raise BoxBusy("ingest", busy)
     s3 = sess.client("s3", region_name=env.region)
     pre = env.store_prefix.strip("/")
     s3.put_object(Bucket=env.bucket, Key=f"{pre}/{match}/ingest/match.json", Body=json.dumps(match_config, indent=2).encode())
     code = push_code(env, sess) if push else {"key": current_code(env, sess)}
-    after = "echo 'box kept running'" if keep else \
-        'if [ $rc -eq 0 ]; then shutdown -h now; else shutdown -h +45 "box failed (rc $rc): kept 45 min"; fi'
+    after = after_bash(env, match, match_config["mode"], keep)
     ud = f"""#!/bin/bash
 {code_fetch_bash(env)}
 sudo -u ubuntu -H bash /home/ubuntu/CV-perf/cloud/match/ingest_box.sh {match} {env.bucket} {env.region} {env.queue_camera or '-'} {env.queue_fuse or '-'} novideos; rc=$?
 {after}
 """
-    iid = _run_instance(env, sess, itype, vol_gb, 600, ud, "gamescope-ingest", "ingest")
-    return {"instance_id": iid, "code": code}
+    iid = _run_instance(env, sess, itype, vol_gb, 600, ud, BOX_NAMES["ingest"], "ingest", match)
+    kept = _fresh_log_safe(env, sess, match, "ingest/ingest.log", iid, "ingest")
+    return {"instance_id": iid, "code": code, "previous_log": kept}
 
 
 def launch_deliver(env, sess, match: str, *, mode="upload", fixture: str | None = None, halves: str | None = None,
                    itype="m6i.large", vol_gb=400, jobs=8, threads=4, keep=False, push=True) -> dict:
-    if _running(env, sess, "gamescope-deliver"):
-        raise RuntimeError("a delivery box is already running (a rerun resumes; terminate it first to relaunch)")
+    busy = _running(env, sess, BOX_NAMES["deliver"])
+    if busy:
+        raise BoxBusy("deliver", busy)
     s3 = sess.client("s3", region_name=env.region)
     pre = env.store_prefix.strip("/")
     try:
@@ -367,21 +460,26 @@ def launch_deliver(env, sess, match: str, *, mode="upload", fixture: str | None 
     except Exception as e:         # noqa: BLE001
         raise RuntimeError(f"{match}/plan.json is not in the hub -- the game was never cut") from e
     code = push_code(env, sess) if push else {"key": current_code(env, sess)}
-    after = "echo 'delivery box kept running'" if keep else \
-        'if [ $rc -eq 0 ]; then shutdown -h now; else shutdown -h +45 "delivery failed (rc $rc): box kept 45 min"; fi'
+    after = after_bash(env, match, "delivery", keep)
     ud = f"""#!/bin/bash
 {code_fetch_bash(env)}
 sudo -u ubuntu -H bash /home/ubuntu/CV-perf/cloud/match/deliver_box.sh {match} {env.bucket} {env.region} {mode} {fixture or "-"} {jobs} {threads} {halves or "-"}; rc=$?
 {after}
 """
-    iid = _run_instance(env, sess, itype, vol_gb, 500, ud, "gamescope-deliver", "deliver")
-    return {"instance_id": iid, "code": code}
+    iid = _run_instance(env, sess, itype, vol_gb, 500, ud, BOX_NAMES["deliver"], "deliver", match)
+    kept = _fresh_log_safe(env, sess, match, "delivery/deliver.log", iid, "deliver")
+    return {"instance_id": iid, "code": code, "previous_log": kept}
 
 
-def _run_instance(env, sess, itype: str, vol_gb: int, throughput: int, user_data: str, name: str, role_tag: str) -> str:
+def _run_instance(env, sess, itype: str, vol_gb: int, throughput: int, user_data: str, name: str, role_tag: str,
+                  match: str = "") -> str:
     if not env.image_id:
         raise RuntimeError("no machine image set -- run the environment check")
     ec2 = sess.client("ec2", region_name=env.region)
+    vol_gb = max(int(vol_gb), image_root_gb(ec2, env.image_id) or 0)     # never smaller than the image's own root
+    tags = [{"Key": "Name", "Value": name}, {"Key": "gamescope", "Value": role_tag}, {"Key": STOP_TAG, "Value": "1"}]
+    if match:
+        tags.append({"Key": MATCH_TAG, "Value": match})
     kw = dict(ImageId=env.image_id, InstanceType=itype, MinCount=1, MaxCount=1,
               SecurityGroupIds=[_sg_id(env, sess)], IamInstanceProfile={"Name": env.ingest_role},
               BlockDeviceMappings=[{"DeviceName": "/dev/sda1", "Ebs": {"VolumeSize": vol_gb, "VolumeType": "gp3",
@@ -390,8 +488,7 @@ def _run_instance(env, sess, itype: str, vol_gb: int, throughput: int, user_data
               InstanceInitiatedShutdownBehavior="terminate",
               MetadataOptions={"HttpTokens": "required", "HttpEndpoint": "enabled"},
               UserData=user_data.replace("\r\n", "\n"),        # botocore base64-encodes RunInstances user data itself
-              TagSpecifications=[{"ResourceType": "instance", "Tags": [{"Key": "Name", "Value": name},
-                                                                       {"Key": "gamescope", "Value": role_tag}]}])
+              TagSpecifications=[{"ResourceType": "instance", "Tags": tags}])
     if env.key_name:
         kw["KeyName"] = env.key_name
     r = ec2.run_instances(**kw)

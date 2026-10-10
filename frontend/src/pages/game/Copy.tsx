@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../../lib/api";
 import { bytes } from "../../lib/format";
 import { BoxRun, useCatalog } from "../../components/BoxRun";
+import { BoxesUp } from "../../components/BoxesUp";
 import { Card, Confirm, ErrorNote, Loading, Pill, useToast } from "../../components/ui";
 
 export default function Copy({ game }: { game: any }) {
@@ -42,8 +43,9 @@ export default function Copy({ game }: { game: any }) {
     <div className="grid">
       <Card className="s7" title="Copy the footage to S3" hint={`${files.length} files${total ? ` · ${bytes(total)}` : ""}`}
         right={copies.some((r: any) => r.state === "done") ? <button className="btn sm" onClick={() => nav(`/games/${game.slug}/calibration`)}>Next: calibration</button> : null}>
-        <p className="muted small">An ingest box copies every chapter from Drive to <span className="mono">s3://{src.destination_bucket}/{src.destination_prefix}</span> and checks each copy. You can cut the calibration sample while it runs.</p>
-        {live ? <BoxRun run={live} stages={(cat.data?.ingest || []).filter((s: any) => s.code === "census" || s.code === "copy")} /> : (
+        <p className="muted small">An ingest box copies every chapter from Drive to <span className="mono">s3://{src.destination_bucket}/{src.destination_prefix}</span> and checks each copy. One ingest box runs at a time, so cut the calibration clip before or after the copy, not during it.</p>
+        <BoxesUp game={game} kind="ingest" skip={[live?.id]} />
+        {live ?<BoxRun run={live} stages={(cat.data?.ingest || []).filter((s: any) => s.code === "census" || s.code === "copy")} /> : (
           <div className="row">
             <button className="btn" disabled={!src.copy_originals} onClick={() => setAsk(true)}>Copy the footage</button>
             {!src.copy_originals && <span className="muted small">Copying is switched off on the Source tab: the windows will be cut straight from Drive.</span>}

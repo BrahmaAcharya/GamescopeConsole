@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
 from ..services import calibration as calsvc
-from ..services import fleet, matchcfg, runs
+from ..services import boxes, fleet, matchcfg, runs
 
 router = APIRouter(tags=["ingest"])
 
@@ -52,7 +52,7 @@ def start_ingest(slug: str, body: IngestIn, cs=Depends(require_session), s: Sess
     try:
         if body.mode == "copy":
             mc = matchcfg.copy_config(s, g)
-            r = fleet.launch_box_mode(env, sess, g.slug, mc, itype=body.itype or "c6i.4xlarge", vol_gb=body.vol_gb or 100,
+            r = fleet.launch_box_mode(env, sess, g.slug, mc, itype=body.itype or "c6i.4xlarge", vol_gb=body.vol_gb or 200,
                                       keep=body.keep_box, push=body.push_code)
             label = "Copy footage"
         else:
@@ -71,9 +71,9 @@ def start_ingest(slug: str, body: IngestIn, cs=Depends(require_session), s: Sess
             label = "Plan preview" if body.mode == "plan" else "Cut halves and windows"
     except (ValueError, RuntimeError) as e:
         fail_audit(f"ingest.{body.mode}", cs, e, entity="game", entity_id=g.id, game_id=g.id)
-        raise HTTPException(400, str(e)) from e
+        raise HTTPException(400, boxes.explain(s, sess.client("ec2", region_name=env.region), e)) from e
     params = {"mode": body.mode, "plan_only": body.mode == "plan", "no_videos": not body.videos,
-              "match_config": r.get("match_config") or mc, **launch}
+              "match_config": r.get("match_config") or mc, "previous_log": r.get("previous_log"), **launch}
     run = models.Run(game_id=g.id, kind="ingest", match=g.slug, label=label, state="running", instance_id=r["instance_id"],
                      started_at=models.now(), params=params, code_key=(r.get("code") or {}).get("key"),
                      created_by=cs.identity.arn)

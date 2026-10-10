@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .. import cv, models
 from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
 from ..services import calibration as calsvc
-from ..services import fleet, journey, matchcfg, runs
+from ..services import boxes, fleet, journey, matchcfg, runs
 
 router = APIRouter(tags=["calibration"])
 FPS = 30000 / 1001
@@ -86,14 +86,17 @@ def cut_sample(slug: str, body: SampleIn, cs=Depends(require_session), s: Sessio
                              reused_from=None)
     s.add(cal)
     s.flush()
+    sess = cs.aws(env.region)
     try:
-        r = fleet.launch_box_mode(env, cs.aws(env.region), g.slug, mc, itype=body.itype, vol_gb=200)
+        r = fleet.launch_box_mode(env, sess, g.slug, mc, itype=body.itype, vol_gb=200)
     except Exception as e:         # noqa: BLE001
         cal.state = "new"
         fail_audit("calibration.sample", cs, e, entity="game", entity_id=g.id, game_id=g.id)
-        raise HTTPException(400, f"could not start the sample cut: {e}") from e
+        raise HTTPException(400, "could not start the sample cut: "
+                            + boxes.explain(s, sess.client("ec2", region_name=env.region), e)) from e
     run = models.Run(game_id=g.id, kind="sample", match=g.slug, label="Calibration sample", state="running",
-                     instance_id=r["instance_id"], started_at=models.now(), params={"sample": sample},
+                     instance_id=r["instance_id"], started_at=models.now(),
+                     params={"sample": sample, "previous_log": r.get("previous_log")},
                      code_key=(r.get("code") or {}).get("key"), created_by=cs.identity.arn)
     s.add(run)
     audit(s, cs, "calibration.sample", entity="calibration", entity_id=cal.id, game_id=g.id,

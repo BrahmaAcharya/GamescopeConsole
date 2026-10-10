@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../../lib/api";
 import { bytes, dateLong } from "../../lib/format";
 import { BoxRun, useCatalog } from "../../components/BoxRun";
+import { BoxesUp } from "../../components/BoxesUp";
 import { Card, Confirm, ErrorNote, Field, Loading, Modal, Pill, useToast } from "../../components/ui";
 
 const HALF = { h1: "First half", h2: "Second half" } as Record<string, string>;
@@ -19,6 +20,7 @@ export default function Ship({ game }: { game: any }) {
     <div className="stack">
       <Card title="Ship to the club's app" hint={game.role === "clip" ? "one fixture: the app shows the clip as a full game" : "one fixture per half: the app keeps one dataset per fixture"}>
         <p className="muted small">{game.role === "clip" ? "The clip goes up as its four 720p camera videos plus its dataset zip, on the fixture you created for it." : "Each half goes up as its four 720p camera videos plus its dataset zip."} Frame n of the dataset is frame n of every video. The upload runs on a small box in AWS; the app password is read there and never passes through the console.</p>
+        <BoxesUp game={game} kind="deliver" skip={[live?.id]} />
         {live && <BoxRun run={live} stages={cat.data?.deliver?.filter((s: any) => s.code === "plan" || s.code === "upload") || []} />}
       </Card>
       <div className="grid">

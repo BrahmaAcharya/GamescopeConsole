@@ -320,3 +320,10 @@ the calibration rig template (`services/calibration.rig_template`) omits `ocr_ba
 the upload should warn when they are missing; the video-links script asks its folder by `Read-Host`, which swallows the
 next pasted line (bake the page's folder in, and `$ProgressPreference = 'SilentlyContinue'` for speed); the app should
 run 8b + 9c of the calibration clip on a GPU box itself (design first). eve's rig.json was hand-fixed.
+**nextgame-1f (11 Oct): two fixes on the sample's first fleet run.** (1) CV `match_worker` re-stamp: a minute per step
+rank, not an hour -- eve was calibrated ~40 min before its fusion units ran, the camera files were stamped 1-4 h in
+the future, all four fusion units stopped at 9d "outputs still STALE" (CV 9e5106c). (2) THE DRAWER WAS UNCLICKABLE:
+the Drawer's scrim used the shared `.scrim` (z 50, the modals' layer) while `.drawer` is z 40, so the scrim sat ON
+the panel, dimmed it and caught every click (the Process window drawer's "Retry this unit" could not be pressed).
+The Drawer's own scrim is now z 39; modals keep z 50 above both. Proved on the built stylesheet (elementFromPoint at
+the Retry button: before = the scrim, after = the button). Retry of a failed unit then works from the app.

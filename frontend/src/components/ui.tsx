@@ -107,7 +107,9 @@ export function Drawer({ title, sub, onClose, children }: { title: ReactNode; su
   }, [onClose]);
   return (
     <>
-      <div className="scrim" style={{ background: "rgba(15,28,38,.18)" }} onMouseDown={onClose} />
+      {/* the drawer's own scrim sits BELOW the drawer (.drawer z 40): the shared .scrim is z 50 for modals, and on
+          top of the drawer it dimmed the panel and swallowed every click (nextgame-1, the Process window drawer) */}
+      <div className="scrim" style={{ background: "rgba(15,28,38,.18)", zIndex: 39 }} onMouseDown={onClose} />
       <aside className="drawer" role="dialog" aria-modal="true">
         <div className="dhd">
           <div className="grow"><h3 style={{ fontSize: 18, fontWeight: 400 }}>{title}</h3>{sub && <div className="muted small">{sub}</div>}</div>

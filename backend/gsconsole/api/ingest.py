@@ -59,11 +59,16 @@ def start_ingest(slug: str, body: IngestIn, cs=Depends(require_session), s: Sess
             mc = matchcfg.build(s, g)
             cal = runs.calibration_of(s, g, ready=True)
             kits, keepers = runs.kits_of(s, g)
+            sheet, pose = runs.sheet_of(s, g)
             launch = {"calibration_hash": cal.bundle_hash if cal else None, "kits_hash": runs.kits_hash(kits, keepers),
                       "lock": cal.lock if cal else None}
+            sh = runs.sheet_hash(sheet, pose)
+            if sh:
+                launch["sheet_hash"] = sh                    # absent = no sheet and the strips, as before
             if g.role == "full":
                 _guard_full(s, g, launch)
-            bundle = calsvc.compose_bundle(*_bundle_from_hub(env, sess, cal), kits, keepers)
+            bundle = calsvc.compose_bundle(*_bundle_from_hub(env, sess, cal), kits, keepers,
+                                           runs.sheet_used(sheet), pose)
             launch["bundle_hash"] = bundle[1]
             r = fleet.launch_ingest(env, sess, g.slug, mc, bundle, plan_only=body.mode == "plan", videos=body.videos,
                                     itype=body.itype or fleet.INGEST_TYPE, vol_gb=body.vol_gb or 500, keep=body.keep_box,
@@ -121,7 +126,8 @@ def _guard_full(s, g, launch: dict) -> None:
                     if (r.params or {}).get("mode") == "cut"), None)
         was = (cut.params or {}) if cut else {}
         diffs = [label for k, label in (("calibration_hash", "calibration"), ("kits_hash", "kit colours"),
-                                        ("lock", "frame-lock")) if was.get(k) != launch.get(k)]
+                                        ("lock", "frame-lock"), ("sheet_hash", "team sheet or number reader"))
+                 if was.get(k) != launch.get(k)]
         if diffs:
             raise ValueError(f"the sample {slug} was processed on a different " + ", ".join(diffs) +
                              " -- reprocess the sample, or process the full game without it")

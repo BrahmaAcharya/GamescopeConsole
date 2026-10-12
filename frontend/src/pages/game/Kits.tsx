@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, put } from "../../lib/api";
 import { Card, Code, ErrorNote, Field, Loading, Pill, useToast } from "../../components/ui";
+import TeamSheet from "./TeamSheet";
 
 // A game's opponent: the kit colours every run is processed with, and the keeper rules of the era chain. Both go
 // into each run's calibration bundle when it is cut.
@@ -71,6 +72,7 @@ export default function Kits({ game }: { game: any }) {
         <p className="small">Open the contact sheet it writes: every row of crops is one band. When each row shows one team's shirts, add <code>--write</code>, then paste <code>calib\kits.json</code> here.</p>
         <p className="muted small">A striped or wraparound kit (red, pink) often needs a hand fix: Sep-19's pink was measured at 160-180 + 0-30.</p>
       </Card>
+      <TeamSheet game={game} />
     </div>
   );
 }

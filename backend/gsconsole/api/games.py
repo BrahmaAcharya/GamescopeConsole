@@ -217,6 +217,114 @@ def put_kits(slug: str, body: KitsIn, cs=Depends(require_session), s: Session = 
     return _kits_view(s, g)
 
 
+# -- the team sheet + the number reader (singlecam-4) -------------------------------------------
+
+SLOTS = ("blue", "yellow")                       # the pipeline's two kit slots (kits.json labels)
+SLOT_DEFAULT_HEX = {"blue": "#2776D8", "yellow": "#E5C02A"}
+
+
+class SheetTeamIn(BaseModel):
+    role: str                                    # home | visiting
+    name: str | None = Field(default=None, max_length=120)
+    numbers: list[int] = []
+    subs: list[int] = []
+
+
+class SheetIn(BaseModel):
+    teams: dict[str, SheetTeamIn] = {}           # by kit slot: blue / yellow
+    pose_crop: bool = False
+
+
+def _check_sheet(body: SheetIn) -> list[str]:
+    probs, roles = [], []
+    for slot, t in body.teams.items():
+        if slot not in SLOTS:
+            probs.append(f"{slot!r}: the kit slots are {' and '.join(SLOTS)}")
+            continue
+        if t.role not in ("home", "visiting"):
+            probs.append(f"{slot}: the team is home or visiting")
+        roles.append(t.role)
+        every = list(t.numbers) + list(t.subs)
+        bad = sorted({n for n in every if not 0 <= n <= 99})
+        if bad:
+            probs.append(f"{slot}: shirt numbers are 0-99 (got {', '.join(map(str, bad))})")
+        twice = sorted({n for n in every if every.count(n) > 1})
+        if twice:
+            probs.append(f"{slot}: {', '.join(f'#{n}' for n in twice)} typed twice")
+    if len(roles) != len(set(roles)):
+        probs.append("one home team and one visiting team")
+    return probs
+
+
+def _hue_hex(bands) -> str | None:
+    """A kit slot's swatch from its hue bands (0-180, wraparound red = two bands): the circular mean hue."""
+    import colorsys
+    import math
+    pts = []
+    for b in bands or []:
+        if isinstance(b, (list, tuple)) and len(b) == 2:
+            lo, hi = float(b[0]), float(b[1])
+            pts.append(((lo + hi) / 2, max(hi - lo, 1.0)))
+    if not pts:
+        return None
+    x = sum(w * math.cos(math.radians(h * 2)) for h, w in pts)
+    y = sum(w * math.sin(math.radians(h * 2)) for h, w in pts)
+    hue = (math.degrees(math.atan2(y, x)) % 360) / 360
+    r, g, b = colorsys.hsv_to_rgb(hue, 0.7, 0.85)
+    return f"#{int(r * 255):02X}{int(g * 255):02X}{int(b * 255):02X}"
+
+
+def _slot_hints(kits: dict | None) -> dict:
+    """How each kit slot looks, for the pop-up: the shirt model's light / dark kit, else the hue bands' colour."""
+    out = {s: {"slot": s, "letter": s[0], "hex": SLOT_DEFAULT_HEX[s], "kit": ""} for s in SLOTS}
+    shirt = (kits or {}).get("shirt") or {}
+    if shirt:
+        for side, hexv, word in (("bright", "#F2F2F2", "the light kit"), ("dark", "#1A1A1A", "the dark kit")):
+            s = shirt.get(side)
+            if s in out:
+                out[s].update(hex=hexv, kit=word)
+        return out
+    for s in SLOTS:
+        v = ((kits or {}).get("hue_ranges") or {}).get(s)
+        hx = _hue_hex(v.get("hue") if isinstance(v, dict) else v) if v else None
+        if hx:
+            out[s].update(hex=hx, kit="from the kit colours")
+    return out
+
+
+def _sheet_view(s: Session, g: models.Game) -> dict:
+    return {"game": g.slug, "team_sheet": g.team_sheet, "pose_crop": bool(g.pose_crop),
+            "used": runs.sheet_used(g.team_sheet), "hash": runs.sheet_hash(g.team_sheet, bool(g.pose_crop)),
+            "slots": _slot_hints(g.kits), "home_team": g.home_team, "away_team": g.away_team}
+
+
+@router.get("/{slug}/team-sheet")
+def get_team_sheet(slug: str, _=Depends(require_session), s: Session = Depends(get_db)):
+    return _sheet_view(s, runs.home(s, game_by_slug(s, slug)))
+
+
+@router.put("/{slug}/team-sheet")
+def put_team_sheet(slug: str, body: SheetIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """This game's team sheet: each team's shirt numbers, typed by the operator, by kit slot (Home -> a slot, Visiting
+    -> the other). A team left blank is never used. It goes into every run's bundle at the cut, where the pipeline's
+    step 9b3 turns a read that is not on the shirt's team sheet (21 for a 2) into the sheet's number. pose_crop =
+    read numbers from the pose-guided torso crop (the crop the reader was trained on)."""
+    g = runs.home(s, game_by_slug(s, slug))
+    probs = _check_sheet(body)
+    if probs:
+        raise HTTPException(400, "; ".join(probs))
+    teams = {slot: {"role": t.role, "name": (t.name or "").strip() or None,
+                    "numbers": sorted(set(t.numbers)), "subs": sorted(set(t.subs))}
+             for slot, t in sorted(body.teams.items())}
+    g.team_sheet = {"teams": teams} if any(t["numbers"] or t["subs"] or t["name"] for t in teams.values()) else None
+    g.pose_crop = bool(body.pose_crop)
+    audit(s, cs, "game.team_sheet", entity="game", entity_id=g.id, game_id=g.id,
+          details={"teams": {k: {"role": v["role"], "numbers": len(v["numbers"]), "subs": len(v["subs"])}
+                             for k, v in teams.items()},
+                   "pose_crop": g.pose_crop, "hash": runs.sheet_hash(g.team_sheet, g.pose_crop)})
+    return _sheet_view(s, g)
+
+
 # -- the Check + the verdict ------------------------------------------------------------------
 
 def _judge_window(w: models.Window, unit: models.Unit | None) -> dict:

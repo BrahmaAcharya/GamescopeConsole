@@ -133,16 +133,20 @@ def is_rig_file(name: str) -> bool:
     return len(parts) == 3 and parts[2] in RIG_CAMERA_FILES
 
 
-def compose_bundle(tar_path: Path, digest: str, kits: dict | None, keepers: list) -> tuple[Path, str]:
-    """The box bundle of one run = the calibration bundle + this game's kit colours and keeper specs.
+def compose_bundle(tar_path: Path, digest: str, kits: dict | None, keepers: list, team_sheet: dict | None = None,
+                   pose_crop: bool = False) -> tuple[Path, str]:
+    """The box bundle of one run = the calibration bundle + this game's kit colours, keeper specs, team sheet and
+    number-reader choice.
 
     Same layout and hash recipe as match_worker.make_rig_bundle (calib/** + rig.template.json, mtimes kept --
     preflight's freshness runs on them). kits.json is stamped one second newer than every pitch outline, so the
-    kits step (its only input is roi.json) reads OK and is never re-measured on a box. No kits and no keepers =
-    the calibration bundle unchanged."""
+    kits step (its only input is roi.json) reads OK and is never re-measured on a box. team_sheet = the teams that
+    have numbers (runs.sheet_used) -> calib/team_sheet.json, which gives the run the pipeline's step 9b3 (an
+    off-sheet read becomes the sheet's number); pose_crop -> the rig key that makes 9b read the pose-guided torso
+    crop. Nothing to add = the calibration bundle unchanged."""
     import hashlib
     import tarfile
-    if kits is None and not keepers:
+    if kits is None and not keepers and not team_sheet and not pose_crop:
         return tar_path, digest
     files: dict[str, tuple[bytes, float]] = {}
     with tarfile.open(tar_path) as t:
@@ -152,10 +156,15 @@ def compose_bundle(tar_path: Path, digest: str, kits: dict | None, keepers: list
     rig = json.loads(files["rig.template.json"][0])
     if keepers:
         rig["era_chain_keepers"] = list(keepers)
+    if pose_crop:
+        rig["pose_crop"] = True
+    roi = [mt for n, (_, mt) in files.items() if n.startswith("calib/") and n.endswith("/roi.json")]
     if kits is not None:
-        roi = [mt for n, (_, mt) in files.items() if n.startswith("calib/") and n.endswith("/roi.json")]
         old = files.get("calib/kits.json", (b"", 0))[1]
         files["calib/kits.json"] = (json.dumps(kits, indent=2).encode(), max(roi + [old]) + 1)
+    if team_sheet:
+        # a calib file like the others: step 9b3's input, older than anything a unit computes
+        files["calib/team_sheet.json"] = (json.dumps(team_sheet, indent=2).encode(), max(roi + [0]) + 1)
     calib = sorted(n for n in files if n.startswith("calib/"))
     h = hashlib.sha256(json.dumps(rig, sort_keys=True).encode())
     for n in calib:

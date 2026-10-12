@@ -97,6 +97,27 @@ def kits_hash(kits: dict | None, keepers: list) -> str | None:
     return hashlib.sha256(json.dumps({"kits": kits, "keepers": sorted(keepers)}, sort_keys=True).encode()).hexdigest()[:12]
 
 
+def sheet_of(s: Session, g: models.Game) -> tuple[dict | None, bool]:
+    """This game's team sheet ({"teams": {slot: {...}}}, None when none was entered) and its reader choice (the
+    pose-guided crop). Both go into every run's bundle at the cut (calib/team_sheet.json, rig key pose_crop)."""
+    h = home(s, g)
+    return h.team_sheet, bool(h.pose_crop)
+
+
+def sheet_used(sheet: dict | None) -> dict | None:
+    """The part of a sheet the pipeline uses: the teams that have numbers (a blank team is never folded)."""
+    teams = {slot: t for slot, t in ((sheet or {}).get("teams") or {}).items()
+             if (t.get("numbers") or t.get("subs"))}
+    return {"teams": teams} if teams else None
+
+
+def sheet_hash(sheet: dict | None, pose_crop: bool) -> str | None:
+    used = sheet_used(sheet)
+    if used is None and not pose_crop:
+        return None
+    return hashlib.sha256(json.dumps({"sheet": used, "pose_crop": bool(pose_crop)}, sort_keys=True).encode()).hexdigest()[:12]
+
+
 def next_run_slug(s: Session, g: models.Game, role: str) -> str:
     """<game slug><s|f|c><n>: unique, within the 12-character S3 match-id rule. A full run has no number."""
     base = g.slug + SUFFIX[role]

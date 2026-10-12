@@ -16,6 +16,8 @@ STEPS = [
     ("7a2", "fusion", "Fine-tune the camera clocks", "Measures frame offsets from player motion", 3.4),
     ("7c", "fusion", "Locate the cameras in 3D", "Camera positions from standing players", 0.5),
     ("9c2", "fusion", "Spot the referee", "Dark-kit officials kept out of the teams", 0.1),
+    # singlecam-4: only in a run whose game has a team sheet (no sheet = the step does not exist and is skipped)
+    ("9b3", "fusion", "Apply the team sheet", "A number read off a team's sheet becomes the sheet's number (21 read for a 2)", 0.1),
     ("9d", "fusion", "Fuse the cameras into one pitch", "One track per player and one ball, with numbers and teams", 3.5),
     ("9d2", "fusion", "Correct ground drift", "A small per-window correction of each camera's map", 0.8),
     ("9e", "fusion", "Audit teams by shirt colour", "Fixes boxes whose colour contradicts their team", 2.4),

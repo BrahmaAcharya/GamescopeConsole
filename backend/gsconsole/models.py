@@ -142,6 +142,12 @@ class Game(Base):
     kind: Mapped[str | None] = mapped_column(String(8))                     # on a 'game': full | clip (the section)
     kits: Mapped[dict | None] = mapped_column(JSONT)                        # on a 'game': this opponent's kits.json
     keepers: Mapped[list | None] = mapped_column(JSONT)                     # on a 'game': era-chain keeper specs
+    # on a 'game' (singlecam-4, 12 Oct): the TEAM SHEET -- each team's shirt numbers by kit slot
+    # {"teams": {"blue": {"role": "home", "name", "numbers", "subs"}, "yellow": {...}}}; a team with no numbers is
+    # never used. Bundled as calib/team_sheet.json: the pipeline's step 9b3 turns an off-sheet read (21 for a 2) into
+    # the sheet's number. pose_crop = the reader reads the pose-guided torso crop (rig key "pose_crop").
+    team_sheet: Mapped[dict | None] = mapped_column(JSONT)
+    pose_crop: Mapped[bool] = mapped_column(Boolean, default=False)
     verdict: Mapped[dict | None] = mapped_column(JSONT)                     # on a run: {state ok|no_go, by, at, note, numbers}
     created_at: Mapped[dt.datetime] = TS(default=now)
     created_by: Mapped[str | None] = mapped_column(String(300))

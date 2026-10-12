@@ -327,3 +327,30 @@ the Drawer's scrim used the shared `.scrim` (z 50, the modals' layer) while `.dr
 the panel, dimmed it and caught every click (the Process window drawer's "Retry this unit" could not be pressed).
 The Drawer's own scrim is now z 39; modals keep z 50 above both. Proved on the built stylesheet (elementFromPoint at
 the Retry button: before = the scrim, after = the button). Retry of a failed unit then works from the app.
+
+### 12 Oct, singlecam-4 (CV HANDOFF singlecam-2 .. -5): THE TEAM SHEET + THE TORSO NUMBER READER (built, uncommitted)
+The CV side found why eve's white #2 never got named: the number reader (SoccerNet PARSeq) was fed fixed strips while
+it was trained on pose-guided torso crops (14 / 11 / 10 for a plain 2), and it invents a second digit (21 / 25 / 27).
+CV now has the torso crop (rig key `pose_crop`) and the TEAM-SHEET FOLD as pipeline step 9b3 (an off-sheet two-digit
+read becomes its first digit when that is on the shirt's team sheet and the second digit is the weaker one; only
+with `calib/team_sheet.json`). The user's design for the app: the operator TYPES each team's numbers in a pop-up
+(every club writes its sheet differently), Home -> a kit slot, Visiting -> the other; a team left blank is not used.
+- **Kit colours tab, "Team sheet" card** (`pages/game/TeamSheet.tsx`): the table (team, home / visiting, kit slot with
+  its swatch, numbers, subs), "Enter / Edit the team sheet" -> the pop-up (which kit Home wears, then per team: name,
+  numbers in any format -- "#1 GK, #2 / 3; 4 5" reads as 1 2 3 4 5 -- subs; "Read as:" shows the parse; a starter
+  typed as a sub is refused), "Remove it", and the checkbox "Read numbers from the player's torso (shoulders to hips)".
+- **Backend**: `game.team_sheet` (JSON) + `game.pose_crop` (migration 0006); GET / PUT `/api/games/{slug}/team-sheet`
+  (a run's page -> its game; kit slots blue / yellow, one home + one visiting, numbers 0-99, none typed twice; audit
+  `game.team_sheet`; the swatches from the shirt model's light / dark kit, else the hue bands' colour);
+  `runs.sheet_of / sheet_used / sheet_hash`; `calibration.compose_bundle(..., team_sheet, pose_crop)` puts the teams
+  WITH numbers into `calib/team_sheet.json` and `pose_crop: true` into the rig template; the cut records `sheet_hash`
+  and the full run refuses a sample cut on another sheet or reader (`_guard_full`); catalog step 9b3 "Apply the team
+  sheet" (after "Spot the referee"; a run without a sheet shows it skipped, like 9d2).
+- **The ViTPose weights on the boxes**: not in the machine image, and the worker start script lives in CV's
+  launch template -- so CV's `match_worker` fetches them for a pose-crop camera unit from the hub's
+  `code/models/vitpose-h.pth` once per box (the worker role reads `code/*`). One upload by the user, no re-bake.
+Tests: app 151 passed (11 of them new, `tests/test_team_sheet.py`); tsc + vite build clean. Preview (scratch SQLite, dev
+sign-in, port 8081): the card, the pop-up with a messy sheet parsed right, Save -> "Used by every run", the visiting
+team "blank -- not used", the torso toggle stored, then reset; server log clean.
+**The user's next:** rebuild the container (migration 0006), upload the weights once, then a sample of eve with the
+sheet and the torso reader on.

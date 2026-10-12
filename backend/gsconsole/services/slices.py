@@ -766,7 +766,9 @@ def _windows(job: Job) -> list[dict]:
             _drop_source(root, m, name)
             remove_tree(dst)
             job.note(f"  {name}: pulling its world from the hub" + (f" (re-run r{rr})" if rr else "") + " ...")
-            mw.pull_window(job_store(job), m, name, root, log=job.log, lean=True,
+            # eve-9 (CV 3d45f9e): SLIM = only what a slice / the Verify tab read (about half a lean pull), the
+            # checkpoints downloaded SLICE_JOBS at a time, one log line per checkpoint
+            mw.pull_window(job_store(job), m, name, root, log=job.log, lean=True, slim=True, jobs=mw.SLICE_JOBS,
                            rerun={"id": rr} if rr else None)
             how = "pulled"
         _set_source(root, m, name, how, rr)

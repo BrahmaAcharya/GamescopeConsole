@@ -354,3 +354,13 @@ sign-in, port 8081): the card, the pop-up with a messy sheet parsed right, Save 
 team "blank -- not used", the torso toggle stored, then reset; server log clean.
 **The user's next:** rebuild the container (migration 0006), upload the weights once, then a sample of eve with the
 sheet and the torso reader on.
+
+### 13 Oct, eve-9: THE SLICE PULL -- slim + parallel (user: "build the pull speed-up. It has been running 15 mins for the first slice")
+A slice's first touch of a window lean-pulled the WHOLE lean world one checkpoint at a time, silent during the fusion
+unit's part. Measured on eves3_h1w01 (194 MB lean): about half is never read by a slice or the Verify tab (the cache
+generation the chain world was not built from, the 9d world, the custody world, autocalib). CV 3d45f9e:
+`pull_window(slim=True, jobs=N)` keeps calib, the chain world, the caches its caches_used.json names, fusion_eval and
+the ball, and downloads every checkpoint N at a time with one log line each ("[pull] 7/25 checkpoints, 120 MB in 40 s").
+The app: `services/slices._windows` pulls with `slim=True, jobs=mw.SLICE_JOBS` (6). Windows already held stay as they
+are (reused). Tests: test_slices + test_slice4k 58 passed (the fakes take the new keywords; one asserts slim + jobs).
+**The user's next:** restart the container when no slice is running (`docker compose ... restart console`).

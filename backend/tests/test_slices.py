@@ -352,8 +352,9 @@ def test_a_slice_end_to_end(signed_in, where, monkeypatch):
     work = config.slice_work_dir()
     pulls, fetched = [], []
 
-    def fake_pull(store_, match, window, dest, log=print, lean=False, rerun=None):
+    def fake_pull(store_, match, window, dest, log=print, lean=False, rerun=None, slim=False, jobs=1):
         assert store_ is store
+        assert slim and jobs > 1                    # eve-9: the slice pull is slim and parallel
         pulls.append({"match": match, "window": window, "dest": Path(dest), "lean": lean, "rerun": rerun})
         log(f"pulled {window}")
         _world(dest, match, window)
@@ -453,7 +454,7 @@ def test_the_samples_window_comes_from_the_original_run(signed_in, where, monkey
     monkeypatch.setattr(cv, "hub_store", lambda env, sess: store)
     pulls = []
 
-    def fake_pull(store_, match, window, dest, log=print, lean=False, rerun=None):
+    def fake_pull(store_, match, window, dest, log=print, lean=False, rerun=None, slim=False, jobs=1):
         pulls.append((match, window, lean, rerun))
         _world(dest, match, window)
 
@@ -481,7 +482,7 @@ def test_a_window_pull_cut_short_is_never_reused(signed_in, where, monkeypatch):
     work = config.slice_work_dir() / "windows"
     pulls, cut = [], {"next": True}
 
-    def pull(store_, match, window, dest, log=print, lean=False, rerun=None):
+    def pull(store_, match, window, dest, log=print, lean=False, rerun=None, slim=False, jobs=1):
         pulls.append(window)
         _world(dest, match, window)                          # global_assoc.csv lands first ...
         if cut["next"]:

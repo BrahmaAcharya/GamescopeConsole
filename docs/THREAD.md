@@ -328,7 +328,7 @@ the panel, dimmed it and caught every click (the Process window drawer's "Retry 
 The Drawer's own scrim is now z 39; modals keep z 50 above both. Proved on the built stylesheet (elementFromPoint at
 the Retry button: before = the scrim, after = the button). Retry of a failed unit then works from the app.
 
-### 12 Oct, singlecam-4 (CV HANDOFF singlecam-2 .. -5): THE TEAM SHEET + THE TORSO NUMBER READER (built, uncommitted)
+### 12 Oct, singlecam-4 (CV HANDOFF singlecam-2 .. -5b): THE TEAM SHEET + THE TORSO NUMBER READER (committed 8f1adef; CV merged eeab2db)
 The CV side found why eve's white #2 never got named: the number reader (SoccerNet PARSeq) was fed fixed strips while
 it was trained on pose-guided torso crops (14 / 11 / 10 for a plain 2), and it invents a second digit (21 / 25 / 27).
 CV now has the torso crop (rig key `pose_crop`) and the TEAM-SHEET FOLD as pipeline step 9b3 (an off-sheet two-digit

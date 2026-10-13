@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { get } from "../../lib/api";
 import { BarList } from "../../components/charts";
 import { Card, Drawer, Empty, ErrorNote, Loading, Stat } from "../../components/ui";
-import { IDown, IList } from "../../components/icons";
+import { IDown, IEye, IList } from "../../components/icons";
 
 // Players (eve-10, 13 Oct 2026): every identified player of the run with their numbers from each part's newest data
 // zip (the zip's own players/ files, or worked out here from an older zip), a player page (heatmap on the pitch, the
@@ -79,7 +79,11 @@ export default function Players({ game }: { game: any }) {
   return (
     <div className="stack">
       <Card title="Players" hint="every identified player, from each part's newest data"
-        right={anyData && <a className="btn ghost sm" href={`/api/games/${slug}/players-download/all.zip`}><IDown />Download all</a>}>
+        right={anyData && <div className="row" style={{ gap: 8 }}>
+          <a className="btn ghost sm" href={`/api/games/${slug}/players-download/dossier.pdf?inline=1`} target="_blank" rel="noreferrer"><IEye />View the dossier</a>
+          <a className="btn sm" href={`/api/games/${slug}/players-download/dossier.pdf`}><IDown />Player dossier (PDF)</a>
+          <a className="btn ghost sm" href={`/api/games/${slug}/players-download/all.zip`}><IDown />Download all (JSON)</a>
+        </div>}>
         <div className="row" style={{ flexWrap: "wrap", gap: 18 }}>
           {parts.map((p: any) => (
             <div key={p.phase} className="small">
@@ -261,6 +265,23 @@ function merge(maps: any[]): [string, number][] {
   return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 8);
 }
 
+// the 1 Hz path split where the player was not tracked (a frame gap > 2 s) or jumped (> 8 m): never a line across
+function segments(path: any, fps: number): [number, number][][] {
+  const xs: number[] = path.x || [], ys: number[] = path.y || [], fs: number[] = path.f || [];
+  const out: [number, number][][] = [];
+  let cur: [number, number][] = [];
+  xs.forEach((x, k) => {
+    if (cur.length) {
+      const [px, py] = cur[cur.length - 1];
+      const gap = fs.length === xs.length && k ? (fs[k] - fs[k - 1]) / fps : 0;
+      if (gap > 2 || Math.hypot(x - px, ys[k] - py) > 8) { out.push(cur); cur = []; }
+    }
+    cur.push([x, ys[k]]);
+  });
+  if (cur.length) out.push(cur);
+  return out.filter((s) => s.length > 1);
+}
+
 // ── the pitch: the length runs left to right (y = 0 goal on the left), cells shaded by time spent ─────────────────
 
 function PitchHeat({ parts, colour, path }: { parts: any[]; colour: string; path: boolean }) {
@@ -293,10 +314,10 @@ function PitchHeat({ parts, colour, path }: { parts: any[]; colour: string; path
         <rect x={L - 16.5} y={(W - box) / 2} width={16.5} height={box} {...line} />
         <rect x={0} y={(W - ga) / 2} width={5.5} height={ga} {...line} />
         <rect x={L - 5.5} y={(W - ga) / 2} width={5.5} height={ga} {...line} />
-        {path && parts.map((p) => (
-          <polyline key={p.phase} fill="none" stroke={colour && colour.toUpperCase() !== "#F2F2F2" ? colour : "var(--ink-2)"} strokeWidth={0.35} strokeOpacity={0.55}
-            points={p.path.x.map((x: number, k: number) => `${p.path.y[k]},${x + W / 2}`).join(" ")} />
-        ))}
+        {path && parts.flatMap((p) => segments(p.path, p.fps || 29.97).map((seg, k) => (
+          <polyline key={`${p.phase}-${k}`} fill="none" stroke={colour && colour.toUpperCase() !== "#F2F2F2" ? colour : "var(--ink-2)"} strokeWidth={0.35} strokeOpacity={0.55}
+            points={seg.map(([x, y]) => `${y},${x + W / 2}`).join(" ")} />
+        )))}
       </svg>
       <div className="spread muted small"><span>← goal at y = 0</span><span>more time = darker</span><span>goal at y = {L} →</span></div>
     </div>

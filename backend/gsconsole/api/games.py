@@ -228,6 +228,7 @@ class SheetTeamIn(BaseModel):
     name: str | None = Field(default=None, max_length=120)
     numbers: list[int] = []
     subs: list[int] = []
+    names: dict[str, str] = {}                   # eve-10: shirt number -> the player's name (the dossier, Players)
 
 
 class SheetIn(BaseModel):
@@ -251,6 +252,12 @@ def _check_sheet(body: SheetIn) -> list[str]:
         twice = sorted({n for n in every if every.count(n) > 1})
         if twice:
             probs.append(f"{slot}: {', '.join(f'#{n}' for n in twice)} typed twice")
+        stray = sorted(k for k in t.names if not k.isdigit() or int(k) not in every)
+        if stray:
+            probs.append(f"{slot}: a name for {', '.join('#' + k for k in stray)}, which is not on the sheet")
+        long = sorted(k for k, v in t.names.items() if len(v.strip()) > 80)
+        if long:
+            probs.append(f"{slot}: the name of {', '.join('#' + k for k in long)} is longer than 80 characters")
     if len(roles) != len(set(roles)):
         probs.append("one home team and one visiting team")
     return probs
@@ -314,7 +321,9 @@ def put_team_sheet(slug: str, body: SheetIn, cs=Depends(require_session), s: Ses
     if probs:
         raise HTTPException(400, "; ".join(probs))
     teams = {slot: {"role": t.role, "name": (t.name or "").strip() or None,
-                    "numbers": sorted(set(t.numbers)), "subs": sorted(set(t.subs))}
+                    "numbers": sorted(set(t.numbers)), "subs": sorted(set(t.subs)),
+                    **({"names": {str(int(k)): v.strip() for k, v in sorted(t.names.items(), key=lambda kv: int(kv[0]))
+                                  if v.strip()}} if any(v.strip() for v in t.names.values()) else {})}
              for slot, t in sorted(body.teams.items())}
     g.team_sheet = {"teams": teams} if any(t["numbers"] or t["subs"] or t["name"] for t in teams.values()) else None
     g.pose_crop = bool(body.pose_crop)

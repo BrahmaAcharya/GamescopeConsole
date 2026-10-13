@@ -139,3 +139,33 @@ def test_a_run_without_data_says_so(hub):
         s.add(models.Game(slug="nod", name="nod", role="full", plan=plan, environment_id=env.id))
     d = hub.client.get("/api/games/nod/players").json()
     assert [p["status"] for p in d["parts"]] == ["missing", "missing"] and d["players"] == []
+
+
+def test_the_names_come_from_the_games_sheet_when_the_zip_has_none(hub):
+    from gsconsole import db, models
+    with db.session() as s:
+        g = s.query(models.Game).filter_by(slug="tst").one()
+        g.team_sheet = {"teams": {**SHEET["teams"], "blue": {**SHEET["teams"]["blue"], "names": {"7": "A Seven"}}}}
+    d = hub.client.get("/api/games/tst/players").json()
+    assert [(p["number"], p["name"]) for p in d["players"]] == [(7, "A Seven"), (9, "")]
+    assert hub.client.get("/api/games/tst/players/blue/7").json()["player"]["name"] == "A Seven"
+
+
+def test_the_player_dossier_pdf(hub):
+    """eve-10 (user: "a combined PDF dossier for all the players ... professional ... download from the console"):
+    one A4 PDF -- the cover, the squad, a page per player, how to read the numbers; inline=1 opens it in the browser."""
+    import re
+    r = hub.client.get("/api/games/tst/players-download/dossier.pdf")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert 'attachment; filename="tst_player_dossier.pdf"' in r.headers["content-disposition"]
+    assert r.content.startswith(b"%PDF")
+    assert len(re.findall(rb"/Type /Page[^s]", r.content)) == 3 + 2                 # cover, squad, #7, #9, notes
+    r = hub.client.get("/api/games/tst/players-download/dossier.pdf?inline=1")
+    assert r.status_code == 200 and r.headers["content-disposition"].startswith("inline")
+
+
+def test_the_dossier_breaks_the_path_where_the_player_was_not_tracked():
+    from gsconsole.services import dossier
+    path = {"x": [0, 1, 2, 30, 31, 5, 6], "y": [0, 1, 2, 30, 31, 5, 6], "f": [0, 30, 60, 90, 120, 600, 630]}
+    segs = dossier.segments(path, 30.0)
+    assert segs == [[(0, 0), (1, 1), (2, 2)], [(30, 30), (31, 31)], [(5, 5), (6, 6)]]   # a jump, then a 16 s gap

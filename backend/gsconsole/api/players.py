@@ -65,6 +65,20 @@ def download_all(slug: str, cs=Depends(require_session), s: Session = Depends(ge
     return _attach(name, data, "application/zip")
 
 
+@router.get("/api/games/{slug}/players-download/dossier.pdf")
+def download_dossier(slug: str, inline: bool = False, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """The player dossier: one A4 PDF of every identified player (services/dossier.py); inline=1 opens it in the
+    browser's own viewer instead of saving it."""
+    from ..services import dossier
+    g, plans, store = _ctx(s, slug, cs)
+    name, data = _call(dossier.build, s, g, store, plans)
+    audit(s, cs, "players.download", entity="game", entity_id=g.id, game_id=g.id, details={"what": "dossier"})
+    if inline:
+        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}"',
+                                                                     "Cache-Control": "no-store"})
+    return _attach(name, data, "application/pdf")
+
+
 @router.get("/api/games/{slug}/players-download/{team}/{number}.zip")
 def download_player(slug: str, team: str, number: int, cs=Depends(require_session), s: Session = Depends(get_db)):
     if team not in TEAMS:

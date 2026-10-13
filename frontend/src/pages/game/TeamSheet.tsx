@@ -8,10 +8,22 @@ import { Card, ErrorNote, Field, Loading, Modal, Pill, useToast } from "../../co
 // team's sheet (21 read for a 2) into the sheet's number. A team left blank is not used. Both this and the number
 // reader choice go into each run's bundle when it is cut.
 
-type Team = { role: "home" | "visiting"; name: string | null; numbers: number[]; subs: number[] };
+type Team = { role: "home" | "visiting"; name: string | null; numbers: number[]; subs: number[]; names?: Record<string, string> };
 
 const parseNumbers = (text: string): number[] =>
   Array.from(new Set((text.match(/\d+/g) || []).map(Number).filter((n) => n >= 0 && n <= 99))).sort((a, b) => a - b);
+
+// "7 Tyrees Todd" / "#7 - Tyrees Todd" per line -> {"7": "Tyrees Todd"} (the player dossier and the Players tab)
+const parseNames = (text: string): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*#?\s*(\d{1,2})\s*[-.:)\u2013]?\s*(.+?)\s*$/.exec(line);
+    if (m && m[2]) out[String(Number(m[1]))] = m[2];
+  }
+  return out;
+};
+const namesText = (names?: Record<string, string>) =>
+  Object.entries(names || {}).sort((a, b) => Number(a[0]) - Number(b[0])).map(([n, v]) => `${n} ${v}`).join("\n");
 
 function Swatch({ hex }: { hex: string }) {
   return <span style={{ display: "inline-block", width: 14, height: 14, borderRadius: 3, background: hex, border: "1px solid var(--line)", verticalAlign: "-2px" }} />;
@@ -47,7 +59,7 @@ export default function TeamSheet({ game }: { game: any }) {
         team's sheet becomes the sheet's number. A team left blank is not used -- a team that plays without numbers needs nothing here.</p>
       {Object.keys(teams).length > 0 ? (
         <table className="t">
-          <thead><tr><th>Team</th><th></th><th>Kit</th><th>Numbers</th><th>Subs</th></tr></thead>
+          <thead><tr><th>Team</th><th></th><th>Kit</th><th>Numbers</th><th>Subs</th><th>Names</th></tr></thead>
           <tbody>{(["home", "visiting"] as const).map((role) => {
             const s = slotOf(role);
             if (!s) return null;
@@ -58,7 +70,8 @@ export default function TeamSheet({ game }: { game: any }) {
                 <td className="muted small">{role === "home" ? "Home" : "Visiting"}</td>
                 <td><Swatch hex={hint.hex} /> <span className="mono small">{hint.letter}</span> <span className="muted small">{hint.kit}</span></td>
                 <td className="mono small">{t.numbers.length ? t.numbers.join(", ") : <span className="muted">blank -- not used</span>}</td>
-                <td className="mono small">{t.subs.length ? t.subs.join(", ") : "—"}</td></tr>
+                <td className="mono small">{t.subs.length ? t.subs.join(", ") : "—"}</td>
+                <td className="small">{Object.keys(t.names || {}).length ? `${Object.keys(t.names || {}).length} names` : <span className="muted">—</span>}</td></tr>
             );
           })}</tbody>
         </table>
@@ -88,17 +101,23 @@ function SheetModal({ d, teams, onClose, onSave, busy, err }: { d: any; teams: R
   const awaySlot = homeSlot === "blue" ? "yellow" : "blue";
   const init = (slot: string, role: "home" | "visiting") => {
     const t = teams[slot]?.role === role ? teams[slot] : Object.values(teams).find((x) => x.role === role);
-    return { name: t?.name || (role === "home" ? d.home_team : d.away_team) || "", numbers: (t?.numbers || []).join(", "), subs: (t?.subs || []).join(", ") };
+    return { name: t?.name || (role === "home" ? d.home_team : d.away_team) || "", numbers: (t?.numbers || []).join(", "), subs: (t?.subs || []).join(", "),
+      names: namesText(t?.names) };
   };
   const [home, setHome] = useState(init(homeSlot0, "home"));
   const [away, setAway] = useState(init(homeSlot0 === "blue" ? "yellow" : "blue", "visiting"));
   const hn = parseNumbers(home.numbers), hs = parseNumbers(home.subs), an = parseNumbers(away.numbers), as_ = parseNumbers(away.subs);
+  const keepNames = (text: string, nums: number[], subs: number[]) =>
+    Object.fromEntries(Object.entries(parseNames(text)).filter(([n]) => nums.includes(Number(n)) || subs.includes(Number(n))));
+  const hNames = keepNames(home.names, hn, hs), aNames = keepNames(away.names, an, as_);
+  const strays = (text: string, nums: number[], subs: number[]) =>
+    Object.keys(parseNames(text)).filter((n) => !nums.includes(Number(n)) && !subs.includes(Number(n)));
   const clash = (a: number[], b: number[]) => a.filter((n) => b.includes(n));
   const hc = clash(hn, hs), ac = clash(an, as_);
   function submit() {
     onSave({
-      [homeSlot]: { role: "home", name: home.name.trim() || null, numbers: hn, subs: hs },
-      [awaySlot]: { role: "visiting", name: away.name.trim() || null, numbers: an, subs: as_ },
+      [homeSlot]: { role: "home", name: home.name.trim() || null, numbers: hn, subs: hs, names: hNames },
+      [awaySlot]: { role: "visiting", name: away.name.trim() || null, numbers: an, subs: as_, names: aNames },
     });
   }
   const block = (title: string, v: any, set: (x: any) => void, slot: string, nums: number[], subs: number[], dup: number[]) => (
@@ -113,6 +132,12 @@ function SheetModal({ d, teams, onClose, onSave, busy, err }: { d: any; teams: R
       </Field>
       <p className="small">{nums.length || subs.length ? <>Read as: <span className="mono">{nums.join(" ")}</span>{subs.length ? <> · subs <span className="mono">{subs.join(" ")}</span></> : null}</> : <span className="muted">Blank -- this team is not used.</span>}</p>
       {dup.length > 0 && <div className="note bad small">{dup.map((n) => `#${n}`).join(", ")} is both a starter and a sub</div>}
+      {(nums.length > 0 || subs.length > 0) && (
+        <Field label="Player names" help="Optional, one per line: the number then the name (7 Tyrees Todd). Shown in the Players tab and the player dossier; never used to read numbers.">
+          <textarea className="textarea" style={{ minHeight: 90 }} value={v.names} onChange={(e) => set({ ...v, names: e.target.value })} placeholder={"1 First Last\n2 First Last"} />
+        </Field>
+      )}
+      {strays(v.names, nums, subs).length > 0 && <div className="note warn small">No such number on the sheet: {strays(v.names, nums, subs).map((n) => `#${n}`).join(", ")} -- that line is not saved</div>}
     </div>
   );
   return (

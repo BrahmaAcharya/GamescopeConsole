@@ -48,6 +48,29 @@ def _sheet(s, game: models.Game) -> dict | None:
     return sheet
 
 
+def sheet_names(sheet: dict | None) -> dict:
+    """{(slot, number): name} from the game's team sheet (eve-10: the pop-up's player names)."""
+    out = {}
+    for slot, tm in ((sheet or {}).get("teams") or {}).items():
+        for k, v in ((tm or {}).get("names") or {}).items():
+            if str(k).isdigit() and str(v).strip():
+                out[(slot, int(k))] = str(v).strip()
+    return out
+
+
+def sheet_team_names(sheet: dict | None) -> dict:
+    return {slot: (tm or {}).get("name") or "" for slot, tm in ((sheet or {}).get("teams") or {}).items()}
+
+
+def _zip_json(z: zipfile.ZipFile, have: set, name: str) -> dict:
+    if name not in have:
+        return {}
+    try:
+        return json.loads(z.read(name).decode("utf-8-sig"))
+    except ValueError:
+        return {}
+
+
 def _read_players_dir(d: Path) -> dict:
     ix = json.loads((d / "index.json").read_text(encoding="utf-8"))
     files = {}
@@ -76,6 +99,7 @@ def part(store, match: str, phase: str, sheet: dict | None) -> dict:
         zpath = ev.zip_local(store, match, key)
         with zipfile.ZipFile(zpath) as z:
             have = set(z.namelist())
+            zmeta = {"meta": _zip_json(z, have, "meta.json"), "events_meta": _zip_json(z, have, "events/events_meta.json")}
             if "players/index.json" in have:
                 tmp = Path(tempfile.mkdtemp(prefix="players_"))
                 try:
@@ -87,9 +111,11 @@ def part(store, match: str, phase: str, sheet: dict | None) -> dict:
                     shutil.rmtree(tmp, ignore_errors=True)
             else:
                 hit = _build(z, have, match, name, sheet)
+            hit = {**hit, **zmeta}
         with _LOCK:
             _DOCS[(match, name)] = hit
-    out.update(source=hit["source"], index=hit["index"], files=hit["files"])
+    out.update(source=hit["source"], index=hit["index"], files=hit["files"], meta=hit.get("meta") or {},
+               events_meta=hit.get("events_meta") or {})
     out["status"] = "ok" if hit["files"] else "none"
     if not hit["files"]:
         out["message"] = "no identified player in this part"
@@ -171,19 +197,23 @@ def _parts(s, game, store, plans) -> list:
 
 def view(s, game: models.Game, store, plans: list) -> dict:
     parts = _parts(s, game, store, plans)
+    sheet = _sheet(s, game)
+    names, tnames = sheet_names(sheet), sheet_team_names(sheet)
     players: dict = {}
     teams: dict = {}
     for p in parts:
         for fn, doc in p["files"].items():
             pl = doc["player"]
             k = (pl["team"], int(pl["number"]))
-            e = players.setdefault(k, {"team": pl["team"], "number": int(pl["number"]), "name": pl.get("name") or "",
-                                       "team_name": pl.get("team_name") or "", "colour": pl.get("colour") or "",
-                                       "parts": {}, "_rows": []})
+            e = players.setdefault(k, {"team": pl["team"], "number": int(pl["number"]),
+                                       "name": pl.get("name") or names.get(k, ""),
+                                       "team_name": pl.get("team_name") or tnames.get(pl["team"], ""),
+                                       "colour": pl.get("colour") or "", "parts": {}, "_rows": []})
             e["name"] = e["name"] or pl.get("name") or ""
             e["parts"][p["phase"]] = {**_row(doc), "file": fn}
             e["_rows"].append(_row(doc))
-            teams.setdefault(pl["team"], {"name": pl.get("team_name") or "", "colour": pl.get("colour") or ""})
+            teams.setdefault(pl["team"], {"name": pl.get("team_name") or tnames.get(pl["team"], ""),
+                                          "colour": pl.get("colour") or ""})
     rows = []
     for k in sorted(players, key=lambda k: (k[0], k[1])):
         e = players.pop(k)
@@ -218,10 +248,14 @@ def detail(s, game: models.Game, store, plans: list, team: str, number: int) -> 
                     "possession": doc["possession"], "events_summary": doc["events_summary"],
                     "events": doc["events"], "heatmap": doc["heatmap"], "fps": doc["match"]["fps"],
                     "pitch": doc["match"]["pitch_dims_m"],
-                    "path": {"x": (t.get("x") or [])[::PATH_EVERY], "y": (t.get("y") or [])[::PATH_EVERY]}})
+                    "path": {"x": (t.get("x") or [])[::PATH_EVERY], "y": (t.get("y") or [])[::PATH_EVERY],
+                             "f": (t.get("frame") or [])[::PATH_EVERY]}})
     pl = hits[0][2]["player"]
-    return {"player": {"team": pl["team"], "number": int(pl["number"]), "name": pl.get("name") or "",
-                       "team_name": pl.get("team_name") or "", "colour": pl.get("colour") or ""},
+    sheet = _sheet(s, game)
+    name = pl.get("name") or sheet_names(sheet).get((pl["team"], int(pl["number"])), "")
+    return {"player": {"team": pl["team"], "number": int(pl["number"]), "name": name,
+                       "team_name": pl.get("team_name") or sheet_team_names(sheet).get(pl["team"], ""),
+                       "colour": pl.get("colour") or ""},
             "match": _merge([x["row"] for x in per]), "parts": per}
 
 

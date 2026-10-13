@@ -381,3 +381,19 @@ download is audited, `players.download`). Backend `services/players.py` + `api/p
 has none yet: the table shows the team). A team with no shirt numbers (PDI) never gets player rows. Tests:
 backend/tests/test_players.py (4). Checked live in a preview on the scratch-built evef v2 zips (CV HANDOFF eve-10g).
 **The user's next:** rebuild + restart the container (`docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build`).
+
+### 13 Oct, eve-10: THE PLAYER DOSSIER (PDF) + PLAYER NAMES ON THE TEAM SHEET (user: "a combined PDF dossier for all the players (white team). Make it professional ... download from the console itself")
+The Players tab's **Player dossier (PDF)** (and **View the dossier**, `?inline=1`): `services/dossier.py` draws one
+A4 PDF with reportlab (new dependency `reportlab==4.2.5`, BSD, pulls Pillow -- user-approved; the image installs it
+at the next rebuild) from the Players tab's own data: (1) the cover -- the match, home v visiting with the score
+and each half's, the date + venue, the contents; (2) the squad overview -- leaders' tiles, the table with the team's
+totals, distance / time on the ball / high-speed running / passes charts; (3) a page per player -- the shirt, eight
+stat tiles, the heatmap on the pitch (halves summed, the path broken where the player was not tracked, the attacking
+arrow when it held all match), distance by speed, by half, pass partners, key moments (fits above the footer);
+(4) how to read the numbers. Route `/api/games/{slug}/players-download/dossier.pdf` (audited). **Names**: the
+team-sheet pop-up takes "7 Tyrees Todd" lines per team (`names` in the sheet: stored, bundled, validated to the
+sheet's numbers, NEVER in the sheet hash -- a full run's check against its sample is unchanged); the Players tab and
+the dossier use them when the zip carries none. Checked on the scratch evef v4 zips + the eve names (pages rendered
+with Windows.Data.Pdf). Tests: test_players (+3), test_team_sheet (+1).
+**The user's next:** rebuild the container (`docker compose ... up -d --build`), paste the names into the team
+sheet, Players -> Player dossier (PDF).

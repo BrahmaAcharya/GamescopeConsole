@@ -112,7 +112,11 @@ def sheet_used(sheet: dict | None) -> dict | None:
 
 
 def sheet_hash(sheet: dict | None, pose_crop: bool) -> str | None:
+    """What the reads depend on: the numbers (and the reader) -- never the players' names (eve-10: adding names must
+    not make a full run refuse its sample)."""
     used = sheet_used(sheet)
+    if used is not None:
+        used = {"teams": {s: {k: v for k, v in tm.items() if k != "names"} for s, tm in used["teams"].items()}}
     if used is None and not pose_crop:
         return None
     return hashlib.sha256(json.dumps({"sheet": used, "pose_crop": bool(pose_crop)}, sort_keys=True).encode()).hexdigest()[:12]

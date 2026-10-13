@@ -124,3 +124,22 @@ def test_the_full_run_refuses_a_sample_cut_without_the_sheet(signed_in):
 def test_the_step_list_has_9b3_where_the_pipeline_runs_it():
     f = catalog.FUSION_STEPS
     assert f.index("9c2") < f.index("9b3") < f.index("9d") and catalog.step_info("9b3")["name"] == "Apply the team sheet"
+
+
+def test_player_names_ride_with_the_sheet_and_never_change_its_hash(signed_in):
+    """eve-10: the pop-up's player names (the dossier, the Players tab) are stored with the sheet and bundled, but the
+    sheet's hash -- what a full run checks against its sample -- is the numbers' and the reader's alone."""
+    _game(signed_in, slug="eve6")
+    named = json.loads(json.dumps(EVE))
+    named["teams"]["blue"]["names"] = {"7": " Tyrees Todd ", "2": "Francis Ansah", "11": ""}
+    plain = signed_in.put("/api/games/eve6/team-sheet", json={**EVE, "pose_crop": False}).json()
+    r = signed_in.put("/api/games/eve6/team-sheet", json={**named, "pose_crop": False})
+    assert r.status_code == 200, r.text
+    v = r.json()
+    assert v["team_sheet"]["teams"]["blue"]["names"] == {"2": "Francis Ansah", "7": "Tyrees Todd"}   # trimmed, blanks out
+    assert v["used"]["teams"]["blue"]["names"] == {"2": "Francis Ansah", "7": "Tyrees Todd"}          # into the bundle
+    assert v["hash"] == plain["hash"]
+    bad = json.loads(json.dumps(EVE))
+    bad["teams"]["blue"]["names"] = {"6": "Nobody"}
+    r = signed_in.put("/api/games/eve6/team-sheet", json={**bad, "pose_crop": False})
+    assert r.status_code == 400 and "not on the sheet" in r.json()["detail"]

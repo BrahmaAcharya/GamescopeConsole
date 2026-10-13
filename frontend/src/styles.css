@@ -374,3 +374,14 @@ table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
 table.diff tr.green td:first-child { box-shadow: inset 3px 0 0 var(--good); }
 table.diff tr.red td { background: var(--bad-soft); }
 @media (max-width: 1180px) { .vstage { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── players (eve-10) ─────────────────────────────────────── */
+.shirt { display: inline-grid; place-items: center; border-radius: 50%; font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: inset 0 0 0 1px rgba(15,28,38,.18); flex: none; }
+.minibar { height: 3px; background: var(--line-soft); border-radius: 2px; margin-top: 4px; position: relative; }
+.minibar i { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 2px; }
+table.t th.sortable { cursor: pointer; user-select: none; }
+table.t th.sortable:hover { color: var(--ink); }
+table.t th.num { text-align: right; }
+.players-t td { white-space: nowrap; }
+h4.sub { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; }
+.pitch svg { display: block; width: 100%; height: auto; border-radius: var(--r); }

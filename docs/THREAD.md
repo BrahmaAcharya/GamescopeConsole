@@ -364,3 +364,20 @@ the ball, and downloads every checkpoint N at a time with one log line each ("[p
 The app: `services/slices._windows` pulls with `slim=True, jobs=mw.SLICE_JOBS` (6). Windows already held stay as they
 are (reused). Tests: test_slices + test_slice4k 58 passed (the fakes take the new keywords; one asserts slim + jobs).
 **The user's next:** restart the container when no slice is running (`docker compose ... restart console`).
+
+### 13 Oct, eve-10: THE PLAYERS TAB (user: "build the Players panel in the Console. In addition to give the option to download, a good GUI with the stats showing up would be great")
+A run's new **Players** tab (beside Verify; full games and the older 8-stage games with a plan): every identified
+player from each part's newest data zip -- the zip's own `players/` (CV 6a690da, `pipeline/player_data.py`), or for an
+older zip the same files built here from its global.csv / possession / events with the game's team sheet (cached on
+the data volume per zip name; nothing written to the hub). The page: the parts (zip + where the numbers came from),
+Whole match / each half, team highlights (players, km covered, fastest, most on the ball, most passes, goals), a
+sortable table (minutes, distance, top speed, sprints, high-speed running, on the ball, passes made / received,
+shots, goals, assists; inline bars). A player's drawer: stat cards, a HEATMAP on the pitch (5 m cells, the 1 Hz path
+on request), distance by speed, passed to / received from, every event naming them, and the downloads -- each part's
+JSON exactly as the zip ships it, the player's parts + PLAYER_DATA_GUIDE.md as a zip, everything as one zip (each
+download is audited, `players.download`). Backend `services/players.py` + `api/players.py`
+(`/api/games/{slug}/players`, `/players/{team}/{number}`, `/players-download/...`); frontend `pages/game/Players.tsx`
++ a few classes in styles.css. Names come from the team sheet's player names when it has them (the Console's sheet
+has none yet: the table shows the team). A team with no shirt numbers (PDI) never gets player rows. Tests:
+backend/tests/test_players.py (4). Checked live in a preview on the scratch-built evef v2 zips (CV HANDOFF eve-10g).
+**The user's next:** rebuild + restart the container (`docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build`).

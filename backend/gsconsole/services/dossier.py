@@ -101,6 +101,14 @@ def segments(path: dict, fps: float, gap_s: float = 2.0, jump_m: float = 8.0) ->
     return [s for s in out if len(s) > 1]
 
 
+def pitch_point(x0, y0, w, L, W, px, py) -> tuple:
+    """A pitch point (px across, -W/2..W/2; py along, 0..L) on the page: the length left to right, and +x DOWN the
+    page -- the view from above (the Players tab's own drawing). PDF y grows upwards, so +x is the box's bottom.
+    (eve-10, user-caught: drawn +x up, the dossier was the mirror image -- a left wing-back on the right.)"""
+    s = w / L
+    return x0 + py * s, y0 + (W / 2 - px) * s
+
+
 def player_title(p: dict) -> str:
     return _safe(p.get("name") or f"Player #{p['number']}")
 
@@ -265,17 +273,18 @@ class Doc:
                         continue
                     a = 0.08 + 0.82 * (v / vmax) ** 0.6
                     c.setFillColor(colors.Color(ACCENT.red, ACCENT.green, ACCENT.blue, alpha=a))
-                    cx, cy = x + j * cell * s, y + i * cell * s
-                    c.rect(cx, cy, min(cell, L - j * cell) * s, min(cell, W - i * cell) * s, stroke=0, fill=1)
+                    hx = min(cell, W - i * cell)               # cell i covers px in [-W/2 + i*cell, + hx)
+                    cx, cy = pitch_point(x, y, w, L, W, -W / 2 + i * cell + hx, j * cell)
+                    c.rect(cx, cy, min(cell, L - j * cell) * s, hx * s, stroke=0, fill=1)
         if path:
             c.setStrokeColor(colors.Color(INK2.red, INK2.green, INK2.blue, alpha=0.22))
             c.setLineWidth(0.35)
             for pts in path:
                 if len(pts) > 1:
                     p = c.beginPath()
-                    p.moveTo(x + pts[0][1] * s, y + (pts[0][0] + W / 2) * s)
+                    p.moveTo(*pitch_point(x, y, w, L, W, pts[0][0], pts[0][1]))
                     for px, py in pts[1:]:
-                        p.lineTo(x + py * s, y + (px + W / 2) * s)
+                        p.lineTo(*pitch_point(x, y, w, L, W, px, py))
                     c.drawPath(p, stroke=1, fill=0)
         c.setStrokeColor(PITCH_LINE)
         c.setLineWidth(0.8)

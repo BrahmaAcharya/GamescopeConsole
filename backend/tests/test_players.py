@@ -169,3 +169,13 @@ def test_the_dossier_breaks_the_path_where_the_player_was_not_tracked():
     path = {"x": [0, 1, 2, 30, 31, 5, 6], "y": [0, 1, 2, 30, 31, 5, 6], "f": [0, 30, 60, 90, 120, 600, 630]}
     segs = dossier.segments(path, 30.0)
     assert segs == [[(0, 0), (1, 1), (2, 2)], [(30, 30), (31, 31)], [(5, 5), (6, 6)]]   # a jump, then a 16 s gap
+
+
+def test_the_dossier_pitch_is_the_view_from_above():
+    """user-caught (eve-10): the PDF drew +x up the page -- the mirror image of the Players tab (a left wing-back on
+    the right). +x is DOWN the page (the bottom of the box: PDF y grows upwards), the length runs left to right."""
+    from gsconsole.services import dossier
+    x0, y0, w, L, W = 100.0, 200.0, 520.0, 104.0, 68.0
+    h = W * w / L
+    assert dossier.pitch_point(x0, y0, w, L, W, W / 2, 0) == (x0, y0)                  # +x edge, y=0 goal: bottom-left
+    assert dossier.pitch_point(x0, y0, w, L, W, -W / 2, L) == (x0 + w, y0 + h)         # -x edge, far goal: top-right

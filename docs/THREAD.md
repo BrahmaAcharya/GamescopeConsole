@@ -397,3 +397,14 @@ the dossier use them when the zip carries none. Checked on the scratch evef v4 z
 with Windows.Data.Pdf). Tests: test_players (+3), test_team_sheet (+1).
 **The user's next:** rebuild the container (`docker compose ... up -d --build`), paste the names into the team
 sheet, Players -> Player dossier (PDF).
+
+### 15 Oct, stats-1: THE MATCH STATS IN THE PLAYERS TAB (user: "we could have one section on events and the above details"; "Go mate, Players tab, show them greyed, app tier with brackets")
+A "Match stats" card at the top of the Players tab, following the tab's part switch (whole match / each part): per
+shirt number and per team -- on the ball, possession % (greyed), shots and on target (the app's tier, the rest in
+brackets), passes attempted (greyed, an upper bound) and completed, corners, free kicks, saves (not recorded yet),
+goal kicks, tackles, interceptions. Every number is CV's `player_data.stats` (CV 5add431) over the part's possession +
+events files: the zip's `players/stats.json` when it carries one, else worked out here from the zip (`_stats`,
+cached with the part). The two the delivery README keeps out of the app are greyed with a tooltip. The view sends
+`sides` (sheet names + the meta's display colours) so the numberless team gets its own row. Pins
+tests/test_players.py (+1). Previewed on the evef h1 v5 / h2 v4 zips through a local hub: h1 matches the table handed
+to the user. Needs a container restart to read the CV change.

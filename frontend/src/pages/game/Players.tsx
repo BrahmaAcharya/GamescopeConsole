@@ -113,6 +113,7 @@ export default function Players({ game }: { game: any }) {
           </>
         )}
       </Card>
+      <MatchStats parts={parts} sides={d.sides || {}} scope={scope} />
       {!anyData ? (
         <Card title="The players"><Empty title="No identified player yet" icon={<IList />}>
           {parts.map((p: any) => p.message).filter(Boolean).join(" · ") || "Each part's data zip lists its identified players once it is built."}
@@ -157,6 +158,116 @@ export default function Players({ game }: { game: any }) {
       )}
       {sel && <PlayerPage slug={slug} team={sel.team} number={sel.number} first={scope} onClose={() => setSel(null)} />}
     </div>
+  );
+}
+
+// ── the match stats (15 Oct 2026, user: possession, shots, passes, set pieces, saves, tackles, interceptions per
+// shirt; the two the app does not show greyed; shots at the app's tier with the rest in brackets). Every number is
+// CV's player_data.stats over the part's own possession + events files (the zip's players/stats.json). ─────────
+
+const STAT_KEYS = ["possession_s", "shots_app", "shots_other", "on_target_app", "on_target_other", "passes_completed",
+  "passes_lost", "passes_attempted", "tackles", "interceptions", "corners", "free_kicks", "goal_kicks"];
+const plus = (a: number, b: number) => (b ? `${a} (+${b})` : String(a));
+const NOT_IN_APP = "Not in the app: the delivery's README keeps it out (on this data it can read the losing side as dominant)";
+
+// [key, label, value(row) -> text, internal (greyed), tooltip]
+const SCOLS: [string, string, (r: Row) => string, boolean, string][] = [
+  ["ball", "On the ball", (r) => mmss(r.possession_s), false, "time on the ball"],
+  ["pct", "Possession %", (r) => r.possession_pct.toFixed(1), true, NOT_IN_APP],
+  ["shots", "Shots", (r) => plus(r.shots_app, r.shots_other), false, "the app's count (+ the lower-confidence shots)"],
+  ["target", "On target", (r) => plus(r.on_target_app, r.on_target_other), false, "goal, on target or saved"],
+  ["att", "Passes attempted", (r) => String(r.passes_attempted), true, NOT_IN_APP],
+  ["ok", "Passes completed", (r) => String(r.passes_completed), false, "passes that reached a team-mate"],
+  ["corners", "Corners", (r) => String(r.corners), false, ""],
+  ["fk", "Free kicks", (r) => String(r.free_kicks), false, ""],
+  ["saves", "Saves", () => "—", false, "not recorded: the events do not attribute saves to a keeper yet"],
+  ["gk", "Goal kicks", (r) => String(r.goal_kicks), false, ""],
+  ["tackles", "Tackles", (r) => String(r.tackles), false, "balls won with a tackle"],
+  ["int", "Interceptions", (r) => String(r.interceptions), false, "balls won with an interception"],
+];
+
+function combineStats(list: any[]) {
+  // several parts -> one table; possession % re-taken from the seconds over every part's possessed time
+  const possessed = list.reduce((s, st) => s + (st.possessed_s || 0), 0);
+  const add = (a: any, b: any) => { for (const k of STAT_KEYS) a[k] = (a[k] || 0) + (b[k] || 0); return a; };
+  const players: Record<string, any> = {}, teams: Record<string, any> = {};
+  const numberless = new Set<string>();
+  for (const st of list) {
+    for (const t of st.numberless || []) numberless.add(t);
+    for (const p of st.players || []) {
+      const k = `${p.team}:${p.number}`;
+      players[k] = add(players[k] || { team: p.team, number: p.number, name: p.name || "" }, p);
+      players[k].name = players[k].name || p.name || "";
+    }
+    for (const [t, v] of Object.entries(st.teams || {})) teams[t] = add(teams[t] || { team: t }, v);
+  }
+  const pct = (x: any) => ({ ...x, possession_pct: possessed > 0 ? (100 * x.possession_s) / possessed : 0 });
+  const order = (t: string) => (t === "blue" ? 0 : 1);
+  return {
+    players: Object.values(players).map(pct).sort((a: any, b: any) => order(a.team) - order(b.team) || a.number - b.number),
+    teams: Object.values(teams).map(pct).sort((a: any, b: any) => order(a.team) - order(b.team)),
+    numberless: [...numberless],
+  };
+}
+
+function MatchStats({ parts, sides, scope }: { parts: any[]; sides: any; scope: string }) {
+  const have = parts.filter((p: any) => p.stats && (scope === MATCH || p.phase === scope));
+  const key = have.map((p: any) => p.zip?.name).join();
+  const t = useMemo(() => combineStats(have.map((p: any) => p.stats)), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!have.length) return null;
+  const side = (team: string) => sides[team] || {};
+  const teamName = (team: string) => side(team).name || (team === "blue" ? "Blue" : "Yellow");
+  const cells = (r: any, team = false) => SCOLS.map(([k, , val, internal, tip]) => (
+    <td key={k} className={`num${internal ? " muted" : ""}`} title={internal ? NOT_IN_APP : (team && k === "saves" ? tip : "")}>
+      {val(r)}
+    </td>
+  ));
+  return (
+    <Card title="Match stats" hint={`${scope === MATCH ? "whole match" : have[0].label} · from each part's possession and events data · greyed = not shown in the app`}>
+      <div className="table-wrap">
+        <table className="t players-t">
+          <thead>
+            <tr>
+              <th>Player</th>
+              {SCOLS.map(([k, label, , internal, tip]) => (
+                <th key={k} className={`num${internal ? " muted" : ""}`} title={tip}>{label}{internal ? " *" : ""}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {t.players.map((r: any) => (
+              <tr key={`${r.team}${r.number}`}>
+                <td>
+                  <span className="row" style={{ gap: 10 }}>
+                    <Shirt n={r.number} colour={side(r.team).colour} />
+                    {r.name ? <b>{r.name}</b> : <span className="muted small">{teamName(r.team)}</span>}
+                  </span>
+                </td>
+                {cells(r)}
+              </tr>
+            ))}
+            {t.teams.map((r: any) => (
+              <tr key={`team-${r.team}`} style={{ fontWeight: 700 }}>
+                <td>
+                  <span className="row" style={{ gap: 10 }}>
+                    <span className="shirt" style={{ width: 26, height: 26, background: side(r.team).colour || "var(--team-blue)" }} />
+                    {teamName(r.team)}{t.numberless.includes(r.team) ? <span className="muted small" style={{ fontWeight: 400 }}>no shirt numbers</span> : null}
+                  </span>
+                </td>
+                {cells(r, true)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">
+        * Not shown in the app. Possession % is each one's share of all the time on the ball, both teams together. Passes
+        attempted = completed + every time the ball went from them to the other team (lost dribbles too), so it is an upper
+        bound. Shots and on target: the app's count, in brackets the lower-confidence shots also in the data. Tackles and
+        interceptions are balls won (a soft tag). Corners, free kicks and goal kicks: a player's row counts the ones they
+        are named taker of, the team row counts all. Saves are not recorded yet: the events do not attribute a save to a keeper.
+      </p>
+    </Card>
   );
 }
 

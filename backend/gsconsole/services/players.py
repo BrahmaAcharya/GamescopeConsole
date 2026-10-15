@@ -28,6 +28,11 @@ MEMBERS = ("meta.json", "global.csv", "global_smooth.csv", "global_players.csv",
 SUM_KEYS = ("seconds_tracked", "distance_m", "high_speed_running_m", "sprints", "possession_s", "passes_made",
             "passes_received", "shots", "goals", "assists", "crucial_passes", "turnovers_won", "turnovers_lost")
 PATH_EVERY = 5                      # the track ships at 5 Hz; the panel draws 1 Hz
+# THE MATCH STATS (15 Oct 2026, user: "one section on events and the above details" -- Players tab, the hidden ones
+# greyed, shots at the app's tier with the rest in brackets): players/stats.json when the zip carries it (CV 5add431),
+# else CV's player_data.stats over these members of the zip
+STATS_MEMBERS = ("meta.json", "global_players.csv", "possession/poss_players.csv", "possession/poss_passes.csv",
+                 "events/events.csv", "events/events_meta.json")
 _DOCS: dict = {}                    # (match, zip name) -> part docs
 _LOCK = threading.Lock()
 
@@ -111,15 +116,36 @@ def part(store, match: str, phase: str, sheet: dict | None) -> dict:
                     shutil.rmtree(tmp, ignore_errors=True)
             else:
                 hit = _build(z, have, match, name, sheet)
-            hit = {**hit, **zmeta}
+            hit = {**hit, **zmeta, "stats": _stats(z, have, name, sheet)}
         with _LOCK:
             _DOCS[(match, name)] = hit
     out.update(source=hit["source"], index=hit["index"], files=hit["files"], meta=hit.get("meta") or {},
-               events_meta=hit.get("events_meta") or {})
+               events_meta=hit.get("events_meta") or {}, stats=hit.get("stats"))
     out["status"] = "ok" if hit["files"] else "none"
     if not hit["files"]:
         out["message"] = "no identified player in this part"
     return out
+
+
+def _stats(z: zipfile.ZipFile, have: set, name: str, sheet: dict | None) -> dict | None:
+    """The part's match stats: the zip's players/stats.json, else worked out by CV from the zip's possession + events
+    files (a zip built before CV 5add431). None when the CV checkout has no player_data.stats yet."""
+    if "players/stats.json" in have:
+        return _zip_json(z, have, "players/stats.json") or None
+    pdm = cv.mod("player_data")
+    if not hasattr(pdm, "stats") or "meta.json" not in have:
+        return None
+    tmp = Path(tempfile.mkdtemp(prefix="stats_"))
+    try:
+        for m in STATS_MEMBERS:
+            if m in have:
+                z.extract(m, tmp)
+        meta = json.loads((tmp / "meta.json").read_text(encoding="utf-8-sig"))
+        return pdm.stats(tmp, meta, sheet)
+    except (OSError, ValueError, KeyError) as e:
+        raise PlayersError(f"{name}: the match stats could not be worked out ({e})") from e
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _build(z: zipfile.ZipFile, have: set, match: str, name: str, sheet: dict | None) -> dict:
@@ -219,10 +245,13 @@ def view(s, game: models.Game, store, plans: list) -> dict:
         e = players.pop(k)
         e["match"] = _merge(e.pop("_rows"))
         rows.append(e)
-    return {"match": game.slug, "teams": teams,
+    shown = next((p.get("meta") or {} for p in parts if p.get("meta")), {})
+    sides = {t: {"name": tnames.get(t, ""), "colour": (shown.get("team_display") or {}).get(t, "")}
+             for t in ("blue", "yellow")}
+    return {"match": game.slug, "teams": teams, "sides": sides,
             "parts": [{"phase": p["phase"], "label": p["label"], "status": p["status"], "message": p["message"],
                        "zip": {"name": p["name"], "version": p["version"]} if p["name"] else None,
-                       "source": p["source"], "count": len(p["files"])} for p in parts],
+                       "source": p["source"], "count": len(p["files"]), "stats": p.get("stats")} for p in parts],
             "players": rows}
 
 

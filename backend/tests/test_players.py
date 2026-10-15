@@ -179,3 +179,20 @@ def test_the_dossier_pitch_is_the_view_from_above():
     h = W * w / L
     assert dossier.pitch_point(x0, y0, w, L, W, W / 2, 0) == (x0, y0)                  # +x edge, y=0 goal: bottom-left
     assert dossier.pitch_point(x0, y0, w, L, W, -W / 2, L) == (x0 + w, y0 + h)         # -x edge, far goal: top-right
+
+
+def test_the_match_stats_per_part(hub):
+    """15 Oct 2026 (user: possession, shots, passes, set pieces, saves, tackles, interceptions in the Players tab, the
+    two the app does not show greyed): every part carries CV's player_data.stats -- the zip's own players/stats.json
+    (h1, a zip built with it) or worked out here from the zip's possession + events files (h2, an older zip)."""
+    d = hub.client.get("/api/games/tst/players").json()
+    h1, h2 = (p["stats"] for p in d["parts"])
+    for st in (h1, h2):
+        assert st["schema"] == "gamescope.stats.v1" and st["internal"] == ["possession_pct", "passes_attempted"]
+        p = {(r["team"], r["number"]): r for r in st["players"]}
+        assert set(p) == {("blue", 7), ("blue", 9)}                 # yellow plays without numbers on the sheet
+        assert (p[("blue", 7)]["shots_app"], p[("blue", 7)]["passes_completed"], p[("blue", 7)]["possession_pct"]) \
+            == (1, 1, 66.7)
+        assert st["teams"]["blue"]["saves"] is None and st["teams"]["yellow"]["shots_app"] == 0
+    assert d["sides"]["blue"] == {"name": "Home FC", "colour": "#F2F2F2"}
+    assert d["sides"]["yellow"] == {"name": "Away", "colour": "#1A1A1A"}

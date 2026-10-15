@@ -408,3 +408,9 @@ cached with the part). The two the delivery README keeps out of the app are grey
 `sides` (sheet names + the meta's display colours) so the numberless team gets its own row. Pins
 tests/test_players.py (+1). Previewed on the evef h1 v5 / h2 v4 zips through a local hub: h1 matches the table handed
 to the user. Needs a container restart to read the CV change.
+
+### 15 Oct, stats-3: POSSESSION % AND PASSES ATTEMPTED GO TO THE APP (user: "remove the internal flag. The app team can now start showing those as well")
+The Players tab no longer greys the two columns (tooltips now say what they are; passes attempted = completed + lost,
+an upper bound). CV stats-3 (476cd3c) empties `player_data.INTERNAL`, sends `players/` whole to the app (stats.json
+worked out at upload for a zip built before it) and updates README rule 7 + both guides. Commit 9c906d9; tsc clean.
+Needs a container restart to read the CV change.

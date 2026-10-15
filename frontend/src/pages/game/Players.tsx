@@ -162,8 +162,9 @@ export default function Players({ game }: { game: any }) {
 }
 
 // ── the match stats (15 Oct 2026, user: possession, shots, passes, set pieces, saves, tackles, interceptions per
-// shirt; the two the app does not show greyed; shots at the app's tier with the rest in brackets). Every number is
-// CV's player_data.stats over the part's own possession + events files (the zip's players/stats.json). ─────────
+// shirt; shots at the app's tier with the rest in brackets). Every number is CV's player_data.stats over the part's
+// own possession + events files (the zip's players/stats.json). Since stats-3 (15 Oct, user) every column goes to the
+// app -- possession % and passes attempted were greyed before; the greying stays for any column hidden later. ──────
 
 const STAT_KEYS = ["possession_s", "shots_app", "shots_other", "on_target_app", "on_target_other", "passes_completed",
   "passes_lost", "passes_attempted", "tackles", "interceptions", "corners", "free_kicks", "goal_kicks"];
@@ -173,10 +174,11 @@ const NOT_IN_APP = "Not in the app: the delivery's README keeps it out (on this 
 // [key, label, value(row) -> text, internal (greyed), tooltip]
 const SCOLS: [string, string, (r: Row) => string, boolean, string][] = [
   ["ball", "On the ball", (r) => mmss(r.possession_s), false, "time on the ball"],
-  ["pct", "Possession %", (r) => r.possession_pct.toFixed(1), true, NOT_IN_APP],
+  ["pct", "Possession %", (r) => r.possession_pct.toFixed(1), false, "share of all possessed time, both teams"],
   ["shots", "Shots", (r) => plus(r.shots_app, r.shots_other), false, "the app's count (+ the lower-confidence shots)"],
   ["target", "On target", (r) => plus(r.on_target_app, r.on_target_other), false, "goal, on target or saved"],
-  ["att", "Passes attempted", (r) => String(r.passes_attempted), true, NOT_IN_APP],
+  ["att", "Passes attempted", (r) => String(r.passes_attempted), false,
+    "completed + lost: an upper bound (a lost dribble counts as a lost pass)"],
   ["ok", "Passes completed", (r) => String(r.passes_completed), false, "passes that reached a team-mate"],
   ["corners", "Corners", (r) => String(r.corners), false, ""],
   ["fk", "Free kicks", (r) => String(r.free_kicks), false, ""],
@@ -223,7 +225,7 @@ function MatchStats({ parts, sides, scope }: { parts: any[]; sides: any; scope: 
     </td>
   ));
   return (
-    <Card title="Match stats" hint={`${scope === MATCH ? "whole match" : have[0].label} · from each part's possession and events data · greyed = not shown in the app`}>
+    <Card title="Match stats" hint={`${scope === MATCH ? "whole match" : have[0].label} · from each part's possession and events data`}>
       <div className="table-wrap">
         <table className="t players-t">
           <thead>

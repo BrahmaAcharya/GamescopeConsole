@@ -229,6 +229,7 @@ function ApplyPanel({ job, onChange }: { job: any; onChange: () => void }) {
             <b>{p.phase}: {p.base} → {p.new}{p.chained ? " (its score start changed)" : ""}</b>
             <span className="small muted">score {score(p.score?.base_start)} → {score(p.score?.base_end)} becomes {score(p.score?.start)} → {score(p.score?.end)} · {p.verdicts} verdict(s), {p.applied?.length || 0} applied{p.possession ? " · possession re-run" : ""}</span>
           </div>
+          {p.refresh?.length > 0 && <div className="note small">This version adds {p.refresh.join(", ")} (delivery files built since {p.base}); Ship sends it to the app.</div>}
           {p.unmatched?.length > 0 && <div className="note warn small">No goal matched {p.unmatched.join(", ")} -- these verdicts do nothing in this version.</div>}
           {p.errors?.length > 0 && <div className="note warn small">{p.errors.join(" · ")}</div>}
           {p.rows?.length ? (

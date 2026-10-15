@@ -338,6 +338,30 @@ def test_a_newer_zip_since_the_preview_and_a_changed_score_chain(hub, monkeypatc
     assert j["state"] == "failed" and "newer zip" in j["error"]
 
 
+def test_a_zip_built_before_stats_json_previews_as_the_next_version(hub, monkeypatch):
+    """CV stats-4 (user: "any changes that I did upgraded the version"): with no new verdict, a part whose newest zip
+    has players/ but no players/stats.json is still a change -- Preview makes the next version (`refresh` names what
+    it adds), Apply puts it in the hub, so Ship sends the player files; a current zip stays 'nothing to apply'."""
+    c = hub.client
+    monkeypatch.setattr(cv.mod("events_reship"), "reship", _fake_reship())
+    z = _zip(hub.zdir / "tst_h1_data_v3.zip", H1, "h1", {"blue": 0, "yellow": 0})
+    with zipfile.ZipFile(z, "a") as zz:                              # players/ as built before CV stats-1
+        zz.writestr("players/index.json", "{}")
+        zz.writestr("players/blue_09.json", "{}")
+    hub.store.put_file(z, "tst/delivery/zips/tst_h1_data_v3.zip")
+    j = _wait(c, _post(c, "/api/games/tst/events/preview", halves=["h1", "h2"], by="op").json()["job"]["id"])
+    assert j["state"] == "ready", j["log"]
+    assert [(p["phase"], p["new"], p["refresh"]) for p in j["parts"]] == \
+        [("h1", "tst_h1_data_v4.zip", ["players/stats.json"])]          # h2 has no players/: nothing to apply
+    assert j["drift"] == 0 and not j["parts"][0]["rows"]
+    assert any("lacks players/stats.json" in ln for ln in j["log"])
+    r = c.post(f"/api/events/jobs/{j['id']}/apply", json={})
+    assert r.status_code == 200, r.text
+    j = _wait(c, j["id"], ("done", "failed"))
+    assert j["state"] == "done", j["log"]
+    assert hub.store.exists("tst/delivery/zips/tst_h1_data_v4.zip")
+
+
 def test_spans_rois_cameras_and_candidates_are_plain_arithmetic():
     assert ev.clip_span(330, 400, 2000) == (240, 431)
     assert ev.clip_span(None, 400, 2000) == (220, 431)               # no strike: 6 s before the arrival

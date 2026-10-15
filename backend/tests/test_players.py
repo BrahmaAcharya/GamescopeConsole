@@ -188,7 +188,7 @@ def test_the_match_stats_per_part(hub):
     d = hub.client.get("/api/games/tst/players").json()
     h1, h2 = (p["stats"] for p in d["parts"])
     for st in (h1, h2):
-        assert st["schema"] == "gamescope.stats.v1" and st["internal"] == ["possession_pct", "passes_attempted"]
+        assert st["schema"] == "gamescope.stats.v1" and st["internal"] == []      # CV stats-3: all for the app
         p = {(r["team"], r["number"]): r for r in st["players"]}
         assert set(p) == {("blue", 7), ("blue", 9)}                 # yellow plays without numbers on the sheet
         assert (p[("blue", 7)]["shots_app"], p[("blue", 7)]["passes_completed"], p[("blue", 7)]["possession_pct"]) \

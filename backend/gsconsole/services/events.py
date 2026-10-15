@@ -1447,12 +1447,19 @@ def _preview(job: ApplyJob) -> None:
                     pv = half_view(store, job.slug, prev)
                     score = (pv.events_meta or {}).get("score_end") if pv.status == "ok" else None
             base_start = (hv.events_meta or {}).get("score_start")
-            if ph in job.asked and not changed and (score is None or score == base_start):
+            zpath = zip_local(store, job.slug, hv.key)
+            # stats-4 (CV, user: "any changes that I did upgraded the version"): a zip that lacks what a delivery built
+            # today carries (players/stats.json) is a change too -- the next version rebuilds it, and Ship sends that
+            missing = getattr(er, "missing_current", lambda names: [])
+            with zipfile.ZipFile(zpath) as zf:
+                refresh = list(missing(zf.namelist()))
+            if ph in job.asked and not changed and not refresh and (score is None or score == base_start):
                 job.note(f"  {ph}: its newest zip ({hv.name}) carries every verdict -- nothing to apply")
                 continue
             clip = f"{job.slug}_{ph}"
             ver = md.next_zip_version(store, job.slug, clip)
-            zpath = zip_local(store, job.slug, hv.key)
+            if refresh:
+                job.note(f"  {hv.name} lacks {', '.join(refresh)}: the next version adds it")
             job.note(f"  {hv.name} + {len(doc['verdicts'])} verdict(s) -> {er.zip_name(clip, ver)}")
             r = er.reship(zpath, job.work / ph, ver, doc, score_start=score, work=job.work / f"w_{ph}",
                           python=sys.executable, repo=config.cv_repo(), log=job.log)
@@ -1469,7 +1476,7 @@ def _preview(job: ApplyJob) -> None:
                     "score": {"start": r["score_start"], "end": end, "base_start": base_start, "base_end": base_end},
                     "possession": r["possession"], "rows": rows, "n_green": sum(1 for x in rows if x["verdict"]),
                     "n_red": sum(1 for x in rows if not x["verdict"]), "seconds": r["seconds"],
-                    "chained": ph not in job.asked}
+                    "chained": ph not in job.asked, "refresh": refresh}
             job.parts.append(part)
             job.note(f"  {len(rows)} row(s) differ: {part['n_green']} from the verdicts, {part['n_red']} elsewhere")
             nxt = order[k + 1] if k + 1 < len(order) else None

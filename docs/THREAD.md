@@ -414,3 +414,13 @@ The Players tab no longer greys the two columns (tooltips now say what they are;
 an upper bound). CV stats-3 (476cd3c) empties `player_data.INTERNAL`, sends `players/` whole to the app (stats.json
 worked out at upload for a zip built before it) and updates README rule 7 + both guides. Commit 9c906d9; tsc clean.
 Needs a container restart to read the CV change.
+
+### 15 Oct, stats-4: A ZIP WITHOUT stats.json PREVIEWS AS THE NEXT VERSION (user: "any changes that I did upgraded the version")
+Re-pressing Ship on an already-shipped zip sends nothing (the delivery box's receipts skip a zip name already
+uploaded to the fixture), so a delivery-format change must arrive as a new version. Preview (`services/events._preview`)
+now asks CV's `events_reship.missing_current` whether the newest zip lacks what a delivery built today carries
+(players/stats.json when it has players/); if so the part is a change even with no new verdict -- `refresh` on the part,
+a log line, a note on the Verify tab's part card -- and Apply makes the next version through the usual reship (same
+events, players/ rebuilt with stats.json). Then Ship sends it. CV removed its upload-time add-on (stats-4). Real proof
+on evef h1 v5: v6 with 0 event rows changed, stats.json added. Pins tests/test_events.py (+1); test_players' stats pin
+updated for stats-3's empty internal list. Needs `docker compose up -d --build`.

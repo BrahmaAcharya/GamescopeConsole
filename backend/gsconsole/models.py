@@ -228,6 +228,9 @@ class Calibration(Base):
     bundle_hash: Mapped[str | None] = mapped_column(String(32))
     library_key: Mapped[str | None] = mapped_column(String(500))          # the kept copy under rigs/ (never expires)
     lock: Mapped[dict | None] = mapped_column(JSONT)                        # match.json lock block
+    # the box prep (Option A, CV calib_prep): {state: outlines | running | ready | failed, files, cams, run_id,
+    # summary, error, ...} -- 8 + 8b + 9c of the calibration clip on a GPU box after the outlines are uploaded
+    prep: Mapped[dict | None] = mapped_column(JSONT)
     created_at: Mapped[dt.datetime] = TS(default=now)
     created_by: Mapped[str | None] = mapped_column(String(300))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -239,7 +242,7 @@ class Run(Base):
     __tablename__ = "run"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     game_id: Mapped[int] = mapped_column(ForeignKey("game.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(16))      # ingest | plan | sample | process | data | deliver | rerun
+    kind: Mapped[str] = mapped_column(String(16))      # ingest | plan | sample | prep | process | data | deliver | rerun
     match: Mapped[str] = mapped_column(String(32))     # the S3 match id the run's units live under
     label: Mapped[str | None] = mapped_column(String(200))
     state: Mapped[str] = mapped_column(String(16), default="planned")     # planned | running | done | failed | cancelled

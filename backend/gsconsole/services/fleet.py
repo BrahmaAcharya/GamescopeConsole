@@ -426,10 +426,11 @@ sudo -u ubuntu -H bash /home/ubuntu/CV-perf/cloud/match/ingest_box.sh {match} {e
 
 def launch_box_mode(env, sess, match: str, match_config: dict, *, itype="c6i.4xlarge", vol_gb=200, keep=False,
                     push=True) -> dict:
-    """An ingest box in a console mode that needs no rig bundle: `copy` (originals -> S3) or `sample` (the
-    calibration sample). match_config['mode'] names it; cloud/match/ingest_box.sh branches on it."""
-    if match_config.get("mode") not in ("copy", "sample"):
-        raise ValueError("launch_box_mode runs copy or sample")
+    """An ingest box in a console mode that needs no rig bundle: `copy` (originals -> S3), `sample` (the
+    calibration sample) or `prep` (8 + 8b + 9c of that sample on the uploaded outlines -- a GPU type). match_config
+    ['mode'] names it; cloud/match/ingest_box.sh branches on it."""
+    if match_config.get("mode") not in ("copy", "sample", "prep"):
+        raise ValueError("launch_box_mode runs copy, sample or prep")
     busy = _running(env, sess, BOX_NAMES["ingest"])
     if busy:
         raise BoxBusy("ingest", busy)

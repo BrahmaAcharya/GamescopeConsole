@@ -209,7 +209,7 @@ def _upsert_steps(s: Session, unit: models.Unit, runs: list[dict], frames: int |
 # ── box runs (ingest / delivery) ────────────────────────────────────────────────────────────────
 
 LOG_KEYS = {"ingest": "ingest/ingest.log", "plan": "ingest/ingest.log", "sample": "ingest/ingest.log",
-            "deliver": "delivery/deliver.log"}
+            "prep": "ingest/ingest.log", "deliver": "delivery/deliver.log"}
 
 
 def sync_box_run(s: Session, run: models.Run, store, ec2=None) -> dict:
@@ -228,15 +228,17 @@ def sync_box_run(s: Session, run: models.Run, store, ec2=None) -> dict:
     prog["instance_state"] = inst_state
     prog["log_tail"] = steplog.tail(text, 40) if text else ""
     from .. import catalog
-    names = dict((c, n) for c, n, _ in (catalog.DELIVER_STAGES if kind == "deliver" else catalog.INGEST_STAGES))
+    stages = (catalog.DELIVER_STAGES if kind == "deliver" else catalog.PREP_STAGES if run.kind == "prep"
+              else catalog.INGEST_STAGES)
+    names = dict((c, n) for c, n, _ in stages)
     prog["stage_name"] = names.get(prog.get("stage") or "", None)
-    if kind == "ingest":
+    if kind == "ingest" and run.kind != "prep":
         plan_txt = (store.get_bytes(f"{run.match}/ingest/plan.txt") or b"").decode("utf-8", "replace")
         if plan_txt:
             prog["plan_txt"] = plan_txt[-20000:]
     run.progress = prog
     finished = (prog.get("ingest_done") or prog.get("plan_only_done") or prog.get("delivery_done")
-                or prog.get("copy_done") or prog.get("sample_done"))
+                or prog.get("copy_done") or prog.get("sample_done") or prog.get("prep_done"))
     if prog.get("failed"):
         run.state, run.error = "failed", prog["failed"]
         run.ended_at = run.ended_at or models.now()
@@ -294,7 +296,24 @@ def sync_game(s: Session, game: models.Game, sess, *, force_logs: bool = False) 
                        .order_by(models.Calibration.id.desc()).first())
                 if cal and cal.state == "sample_running":
                     cal.state = "new"
+            if run.kind == "prep" and run.state in ("done", "failed"):
+                _after_prep(s, game, run, store)
     return out
+
+
+def _after_prep(s: Session, game: models.Game, run: models.Run, store):
+    """The calibration whose prep this run was: ready (+ the box's summary) or failed (+ why)."""
+    for cal in s.query(models.Calibration).filter_by(game_id=game.id, active=True):
+        prep = dict(cal.prep or {})
+        if prep.get("run_id") != run.id or prep.get("state") != "running":
+            continue
+        if run.state == "done":
+            from .. import cv
+            prep.update(state="ready", ready_at=models.now().isoformat(),
+                        summary=_json(store, f"{run.match}/{cv.mod('calib_prep').SUMMARY_KEY}"))
+        else:
+            prep.update(state="failed", error=run.error or "the box failed")
+        cal.prep = prep
 
 
 def _after_ingest(s: Session, game: models.Game, run: models.Run, store):

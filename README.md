@@ -120,6 +120,10 @@ New game has two front doors, **Full game** and **Small clip**; the journey is t
 - A **game** owns the footage, the calibration (calibrate it, or start from another game's: outlines, maps and
   their sway reference come across, kit colours and the frame-lock are redone), one shared moment per camera
   (the calibration clip's coarse clock), and this opponent's **kit colours + keeper rules**.
+- **Calibrating from scratch**: you click each camera's pitch outline on your machine and **Upload outlines**;
+  **Prepare on a box** then runs the GPU steps on one GPU box (kit colours when you uploaded none, the anti-wobble with
+  its reference frame, every player and the ball) while you do the frame-lock (W). The download script lays the box's
+  work into your folder (CV `calib_prep.py unpack`), then `autocalib_mark.py` fits the maps and you upload the folder.
 - Its **runs** are processed: a full game is a **sample** (two stretches: early 5 min on the calibration clip,
   late 5 min out of sample), your **OK** on its **Check** tab, then the **full game** (the four whistles) cut
   around the sample. A small-clip game is one **clip** run per stretch (1-2 min), shipped on its own fixture as
@@ -175,6 +179,7 @@ The console needs these in the CV checkout (all opt-in; every existing command i
 |---|---|
 | Re-runs (`rerun` message field, `<uid>@r<id>` units, `RERUN_SUPPORTED`) | `pipeline/match_worker.py`, `match_deliver.py data --rerun` |
 | Calibration sample + copy of the originals | `match_ingest.py sample` / `copy`, `pipeline/match_ingest.py` |
+| The calibration prep on a box (8 + 8b + 9c of the sample) + its unpack | `calib_prep.py box` / `unpack`, `pipeline/calib_prep.py`, ingest_box.sh mode `prep` |
 | S3 footage sources (`root_path`) | `pipeline/drive_fetch.py` |
 | Box modes, Secrets Manager credentials, client roles, live log every 30 s | `cloud/match/ingest_box.sh`, `deliver_box.sh` |
 | Verify: re-event a delivered zip; the hub's verdicts in every data build; the crop index cache | `pipeline/events_reship.py`, `match_deliver.build_data(hitl_of=)`, `pipeline/fetch_crops.py` |

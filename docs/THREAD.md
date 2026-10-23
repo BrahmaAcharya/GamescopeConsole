@@ -424,3 +424,26 @@ a log line, a note on the Verify tab's part card -- and Apply makes the next ver
 events, players/ rebuilt with stats.json). Then Ship sends it. CV removed its upload-time add-on (stats-4). Real proof
 on evef h1 v5: v6 with 0 event rows changed, stats.json added. Pins tests/test_events.py (+1); test_players' stats pin
 updated for stats-3's empty internal list. Needs `docker compose up -d --build`.
+
+### 23 Oct, prep-1: THE CALIBRATION PREP ON A BOX (user: "let's build Option A as designed"; CV HANDOFF prep-1)
+The calibration clip's GPU steps no longer run on the operator's laptop. 8b (anti-wobble + the sway reference) and 9c
+(boxes) need only the pitch outlines, never the frame-lock, so the Calibration tab is now five cards: 1 cut, 2
+download (the video-links script has the page's folder written in, the progress bar off -- the old `Read-Host`
+swallowed the next pasted line), **3 Outlines, then the box** (the `define_roi.py` line per camera; Upload outlines =
+the folder's rig.json + calib/, every camera's roi.json required, stored as `<m>/calibration/prep/outlines.tar`;
+Prepare on a box = one ingest-role box in mode `prep`, g5.2xlarge by default or g5.xlarge (the image's engines are
+A10G); its stages fetch / kit colours / anti-wobble / boxes / pack read off the `prep:` log lines; the frame-lock W
+while it runs), **4 Get the box's work** (per-camera tracks / frames, the PowerShell that downloads `prep.tar.gz` and
+runs CV `calib_prep.py unpack` from the checkout, the contact-sheet note when the box measured the kits, the
+`autocalib_mark.py` line), 5 upload the calibrated folder (unchanged). A reused calibration skips 3-4 (its maps and
+sway reference came across). Backend: `calibration.prep` JSON (migration 0007: state outlines | running | ready |
+failed, run_id, checks, summary, error), routes POST `.../calibration/outlines`, POST `.../calibration/prep`, GET
+`.../calibration/prep/download`; run kind `prep` (ingest log; `steplog` stages + `prep_done`; `sync._after_prep`
+marks the calibration ready with the box's `prep.json` or failed with why; the ingest listing and the journey know
+it); `fleet.launch_box_mode` runs `prep`. ALSO the eve fix: `rig_template` carries `ocr_backend: none`,
+`ground_fit: true` and an absolute `cache_dir` (without it preflight's default is relative to the CV checkout).
+Tests backend/tests/test_calibration_prep.py (8) + the full suite; tsc clean; previewed on a scratch console
+(running: the box's stage "now", both buttons locked, the log tail; ready: the summary, "Prepare again", the download
+error shown in card 4). CV side dry-run proved on scratch eve cuts (box leg -> unpack -> preflight 8 / 8b / 9c OK).
+**The user's next:** rebuild the container (migration 0007: `docker compose -f D:\Gamescope\Console\docker-compose.yml
+up -d --build`), then the new Cobham game: New game -> footage -> marks -> Calibration (pitch 110 x 63, c19's measure).

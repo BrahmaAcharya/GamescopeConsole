@@ -100,7 +100,19 @@ def box_progress(text: str, kind: str = "ingest") -> dict:
         milestones.append({"t": m.group(2), "msg": msg[:240]})
         low = msg.lower()
         if kind == "ingest":
-            if low.startswith("copy:"):
+            if low.startswith("prep:"):            # the calibration prep box (CV calib_prep.say)
+                rest = low[5:].strip()
+                if rest.startswith("kit colours"):
+                    stage = "kits"
+                elif rest.startswith("anti-wobble"):
+                    stage = "sway"
+                elif rest.startswith("boxes"):
+                    stage = "boxes"
+                elif rest.startswith(("pack", "done")):
+                    stage = "pack"
+                elif stage in (None, "census", "fetch"):
+                    stage = "fetch"
+            elif low.startswith("copy:"):
                 stage = "copy"
             elif low.startswith("sample:"):
                 stage = "cut"
@@ -139,6 +151,7 @@ def box_progress(text: str, kind: str = "ingest") -> dict:
                   "plan_only_done": any("PLAN ONLY done" in x["msg"] for x in milestones),
                   "copy_done": any("COPY DONE" in x["msg"] for x in milestones),
                   "sample_done": any("SAMPLE DONE" in x["msg"] for x in milestones),
+                  "prep_done": any("PREP DONE" in x["msg"] for x in milestones),
                   "delivery_done": any("DELIVERY DONE" in x["msg"] for x in milestones)}
     copy = [x["msg"] for x in milestones if x["msg"].startswith("copy ") and " GB in " in x["msg"]]
     if copy:

@@ -52,6 +52,14 @@ INGEST_STAGES = [
     ("videos", "Make the 720p videos", "One video per camera per half, proved frame-exact"),
 ]
 
+PREP_STAGES = [            # the calibration prep box (CV calib_prep; its log lines "prep: ...")
+    ("fetch", "Fetch the clip and your outlines", "Every camera's calibration clip + the outlines you uploaded"),
+    ("kits", "Kit colours", "Measured only when you uploaded none"),
+    ("sway", "Anti-wobble", "Each camera's sway, and its reference frame (the clip's first frame)"),
+    ("boxes", "Find every player and the ball", "Every camera, two at once"),
+    ("pack", "Pack the results", "Sway, boxes, tracks and ball -- the crops stay on the box"),
+]
+
 DELIVER_STAGES = [
     ("plan", "Plan the videos", "Every half, every camera, its pieces"),
     ("proxies", "Make the 720p videos", "Encode and prove each video"),
@@ -66,5 +74,6 @@ def step_info(code: str) -> dict:
 
 def public() -> dict:
     return {"steps": list(BY_CODE.values()), "ingest": [dict(zip(("code", "name", "what"), x)) for x in INGEST_STAGES],
+            "prep": [dict(zip(("code", "name", "what"), x)) for x in PREP_STAGES],
             "deliver": [dict(zip(("code", "name", "what"), x)) for x in DELIVER_STAGES],
             "overhead": OVERHEAD_MIN, "type_factor": TYPE_FACTOR}

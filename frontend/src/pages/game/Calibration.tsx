@@ -16,6 +16,15 @@ const KEEP = (rel: string) => {
   return (q.length === 1 && q[0] === "rig.json") || (q[0] === "calib" && q.length > 1 && !/\.bak\d*$|\.tmp$/.test(last) && !last.includes(".bak"));
 };
 
+// the prep box's stages (backend catalog.PREP_STAGES; its log lines "prep: ...")
+const PREP_STAGES = [
+  { code: "fetch", name: "Fetch the clip and your outlines", what: "Every camera's calibration clip + the outlines you uploaded" },
+  { code: "kits", name: "Kit colours", what: "Measured only when you uploaded none" },
+  { code: "sway", name: "Anti-wobble", what: "Each camera's sway, and its reference frame (the clip's first frame)" },
+  { code: "boxes", name: "Find every player and the ball", what: "Every camera, two at once" },
+  { code: "pack", name: "Pack the results", what: "Sway, boxes, tracks and ball -- the crops stay on the box" },
+];
+
 export default function Calibration({ game }: { game: any }) {
   const q = useQuery({ queryKey: ["calibration", game.slug], queryFn: () => get(`/api/games/${game.slug}/calibration`), refetchInterval: 15000 });
   const runs = useQuery({ queryKey: ["ingest", game.slug], queryFn: () => get(`/api/games/${game.slug}/ingest`), refetchInterval: 15000 });
@@ -29,17 +38,27 @@ export default function Calibration({ game }: { game: any }) {
   const [dl, setDl] = useState<any>(null);
   const [dims, setDims] = useState<{ length: string; width: string }>({ length: "", width: "" });
   const [files, setFiles] = useState<File[]>([]);
+  const [ofiles, setOfiles] = useState<File[]>([]);
+  const [itype, setItype] = useState("g5.2xlarge");
+  const [prepDl, setPrepDl] = useState<any>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<any>(null);
+  const [perr, setPerr] = useState<any>(null);
+  const [derr, setDerr] = useState<any>(null);
   const [res, setRes] = useState<any>(null);
   if (q.isLoading) return <Loading />;
   const cal = q.data?.calibration;
   const clip = q.data?.clip;
   const sampleRun = (runs.data?.runs || []).find((r: any) => r.kind === "sample");
+  const prepRun = (runs.data?.runs || []).find((r: any) => r.kind === "prep");
   const state = cal?.state || "new";
+  const prep = cal?.prep || null;
+  const cams: string[] = Object.keys(cal?.sample?.start || {}).sort();
+  const cut = ["sample_ready", "uploaded", "ready"].includes(state) && !cal?.sample?.imported;
+  const reused = !!cal?.sample?.reuse_from;
   const refresh = () => { qc.invalidateQueries({ queryKey: ["calibration", game.slug] }); qc.invalidateQueries({ queryKey: ["ingest", game.slug] }); qc.invalidateQueries({ queryKey: ["game", game.slug] }); };
 
-  async function cut() {
+  async function cutClip() {
     setBusy("cut"); setErr(null);
     try { await post(`/api/games/${game.slug}/calibration/sample`, { after_kickoff: after, seconds: secs, reuse_from: reuse || null }); say("The sample box is starting", "ok"); refresh(); }
     catch (e) { setErr(e); } finally { setBusy(null); }
@@ -51,7 +70,29 @@ export default function Calibration({ game }: { game: any }) {
   }
   async function links() {
     setBusy("dl"); setErr(null);
-    try { setDl(await get(`/api/games/${game.slug}/calibration/download`)); } catch (e) { setErr(e); } finally { setBusy(null); }
+    try { setDl(await get(`/api/games/${game.slug}/calibration/download?folder=${encodeURIComponent(folder)}`)); } catch (e) { setErr(e); } finally { setBusy(null); }
+  }
+  async function uploadOutlines() {
+    setBusy("outl"); setPerr(null);
+    try {
+      const fd = new FormData();
+      const kept = ofiles.filter((f) => KEEP((f as any).webkitRelativePath || f.name));
+      fd.append("paths", JSON.stringify(kept.map((f) => (f as any).webkitRelativePath || f.name)));
+      kept.forEach((f) => fd.append("files", f, f.name));
+      await post(`/api/games/${game.slug}/calibration/outlines`, fd);
+      say("Outlines uploaded -- the box can run", "ok");
+      refresh();
+    } catch (e) { setPerr(e); } finally { setBusy(null); }
+  }
+  async function startPrep() {
+    setBusy("prep"); setPerr(null); setPrepDl(null);
+    try { await post(`/api/games/${game.slug}/calibration/prep`, { itype }); say("The prep box is starting", "ok"); refresh(); }
+    catch (e) { setPerr(e); } finally { setBusy(null); }
+  }
+  async function prepLinks() {
+    setBusy("pdl"); setDerr(null);
+    try { setPrepDl(await get(`/api/games/${game.slug}/calibration/prep/download?folder=${encodeURIComponent(folder)}`)); }
+    catch (e) { setDerr(e); } finally { setBusy(null); }
   }
   async function upload() {
     setBusy("up"); setErr(null); setRes(null);
@@ -95,14 +136,14 @@ export default function Calibration({ game }: { game: any }) {
               </Field>
             )}
           </div>
-          <div className="row"><button className="btn" disabled={busy === "cut" || state === "sample_running"} onClick={cut}>{state === "sample_running" ? "Cutting…" : cal?.sample?.start && Object.keys(cal.sample.start).length ? "Cut a new calibration clip" : "Cut the calibration clip"}</button>
+          <div className="row"><button className="btn" disabled={busy === "cut" || state === "sample_running"} onClick={cutClip}>{state === "sample_running" ? "Cutting…" : cal?.sample?.start && Object.keys(cal.sample.start).length ? "Cut a new calibration clip" : "Cut the calibration clip"}</button>
             <span className="muted small">Uses each camera's shared moment (the first kick-off) for the coarse clock.</span></div>
-          <BoxesUp game={game} kind="ingest" skip={[sampleRun?.id]} />
+          <BoxesUp game={game} kind="ingest" skip={[sampleRun?.id, prepRun?.id]} />
           {sampleRun &&<BoxRun run={sampleRun} stages={[{ code: "census", name: "Read the file indexes", what: "The chapters the sample needs" }, { code: "cut", name: "Cut the calibration clip", what: "Every camera on the same moment, proved" }]} />}
         </Card>
 
         <Card className="s6" title="2 · Download it">
-          {["sample_ready", "uploaded", "ready"].includes(state) && !cal?.sample?.imported ? (
+          {cut ? (
             <>
               <Field label="Folder on your machine" help="Where the calibration clip goes; rig.json is written for this path"><input className="input mono" value={folder} onChange={(e) => setFolder(e.target.value)} /></Field>
               <div className="form">
@@ -115,7 +156,7 @@ export default function Calibration({ game }: { game: any }) {
               </div>
               {dl && (
                 <div className="stack">
-                  <p className="small">Run this in PowerShell: it creates the folder and downloads every camera (links valid {dl.expires_hours} h). Then unzip setup.zip into the same folder.</p>
+                  <p className="small">Run this in PowerShell: it creates <code>{folder}</code> and downloads every camera (links valid {dl.expires_hours} h). Then unzip setup.zip into the same folder.</p>
                   <Code text={dl.script} />
                 </div>
               )}
@@ -124,16 +165,56 @@ export default function Calibration({ game }: { game: any }) {
         </Card>
       </div>
 
-      <Card title="3 · Calibrate on your machine" hint="the usual doors, in the CV checkout">
-        <ol className="small" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
-          <li>See what is owed: <code>python preflight.py --config {folder}\rig.json --clip {clip}</code></li>
-          <li>Run the machine steps; it stops at each human door: <code>python run_clip.py --config {folder}\rig.json --clips {clip}</code></li>
-          <li>The doors: the pitch outline (<code>define_roi.py</code>), the frame-lock in <code>run_calib.py</code> (dial, then <b>W</b>), and the identity links and painted lines in <code>autocalib_mark.py</code> (<b>F</b> fits the maps).</li>
-          <li>When preflight shows the calibration doors done, upload the folder below.</li>
-        </ol>
+      <Card title="3 · Outlines, then the box" hint="you click the outlines; a GPU box finds the players and measures the wobble"
+        right={prep?.state ? <Pill state={{ outlines: "waiting", running: "running", ready: "done", failed: "failed" }[prep.state as string] || prep.state}>{{ outlines: "Outlines uploaded", running: "Box running", ready: "Box done", failed: "Box failed" }[prep.state as string] || prep.state}</Pill> : undefined}>
+        {!cut ? <p className="muted">Cut and download the calibration clip first.</p> : reused ? (
+          <div className="note small">Not needed: the outlines, maps and sway reference came from <b>{cal.sample.reuse_from}</b>. Do the frame-lock below (dial, then <b>W</b>) and upload the folder: <code>python run_calib.py --config "{folder}\rig.json" --clip {clip}</code></div>
+        ) : (
+          <div className="stack">
+            <ol className="small" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 8 }}>
+              <li>Click each camera's pitch outline, from the CV checkout (wheel zooms, Enter saves):
+                <Code text={cams.map((c) => `python define_roi.py --video "${folder}\\${c}\\${clip}.mp4" --out "${folder}\\calib\\${c}\\roi.json"`).join("\r\n")} />
+                <span className="muted">Kit colours: put a <code>kits.json</code> in <code>calib\</code> if you have one; without it the box measures a proposal (the Kit colours tab decides the game either way).</span></li>
+              <li>Upload the outlines (pick the calibration folder; only rig.json and calib/ are sent):
+                <div className="row" style={{ marginTop: 6 }}>
+                  <label className="btn ghost"><IFolder />Choose the calibration folder
+                    <input type="file" hidden multiple {...({ webkitdirectory: "", directory: "" } as any)} onChange={(e) => setOfiles(Array.from(e.target.files || []))} /></label>
+                  <button className="btn" disabled={!ofiles.length || busy === "outl" || prep?.state === "running"} onClick={uploadOutlines}>{busy === "outl" ? "Uploading…" : "Upload outlines"}</button>
+                  {ofiles.length > 0 && <span className="small">{ofiles.filter((f) => KEEP((f as any).webkitRelativePath || f.name)).length} of {ofiles.length} files kept</span>}
+                </div>
+                {prep?.checks && <Checklist items={prep.checks} />}</li>
+              <li>Prepare on a box: anti-wobble (each camera's sway and its reference frame) and every player and the ball on all {cams.length} cameras -- the GPU work that took hours on a laptop.
+                <div className="row" style={{ marginTop: 6 }}>
+                  <select className="select" style={{ width: "auto" }} value={itype} onChange={(e) => setItype(e.target.value)}>
+                    <option value="g5.2xlarge">g5.2xlarge (A10G, 32 GB -- two cameras at once)</option>
+                    <option value="g5.xlarge">g5.xlarge (A10G, 16 GB)</option>
+                  </select>
+                  <button className="btn" disabled={!prep || prep.state === "running" || busy === "prep"} onClick={startPrep}>{busy === "prep" ? "Starting…" : prep?.state === "ready" || prep?.state === "failed" ? "Prepare again" : "Prepare on a box"}</button>
+                </div></li>
+              <li>While it runs, the frame-lock (it needs no box): <code>python run_calib.py --config "{folder}\rig.json" --clip {clip}</code> -- Tab to each camera, a sharp event, dial, then <b>W</b>.</li>
+            </ol>
+            <ErrorNote error={perr} />
+            {prep?.state === "failed" && <div className="note bad small">The prep box failed: {prep.error}. Its log is below; fix what it names (often an outline) and prepare again.</div>}
+            <BoxesUp game={game} kind="ingest" skip={[sampleRun?.id, prepRun?.id]} />
+            {prepRun && prep?.run_id === prepRun.id && <BoxRun run={prepRun} stages={PREP_STAGES} />}
+          </div>
+        )}
       </Card>
 
-      <Card title="4 · Upload the calibrated folder" hint="only rig.json and calib/ are sent">
+      <Card title="4 · Get the box's work, then the maps" hint="sway, boxes, tracks and ball into the folder; the crops stay on the box">
+        {prep?.state === "ready" ? (
+          <div className="stack">
+            {prep.summary?.cams && <div className="small">{Object.entries(prep.summary.cams).map(([c, v]: [string, any]) => `${c}: ${v.tracks} tracks over ${v.frames} frames`).join(" · ")}</div>}
+            {prep.summary?.kits === "measured" && <div className="note small">The box measured the kit colours: check its contact sheet <code>{folder}\out\kits_preview_{clip}.jpg</code> after the unpack (one row of crops per colour band). A white or black kit needs the shirt model by hand; the Kit colours tab decides the game.</div>}
+            <div className="row"><button className="btn ghost" onClick={prepLinks} disabled={busy === "pdl"}>{busy === "pdl" ? "…" : "Get the download script"}</button></div>
+            <ErrorNote error={derr} />
+            {prepDl && <><p className="small">Run this in PowerShell from the CV checkout (link valid {prepDl.expires_hours} h): it downloads the box's work into <code>{folder}</code> and unpacks it.</p><Code text={prepDl.script} /></>}
+            <p className="small">Then the identity links and painted lines (<b>F</b> fits the maps): <code>python autocalib_mark.py --config "{folder}\rig.json" --clip {clip}</code></p>
+          </div>
+        ) : <p className="muted">{reused ? "Not needed for a reused calibration." : "Appears when the box has finished."}</p>}
+      </Card>
+
+      <Card title="5 · Upload the calibrated folder" hint="only rig.json and calib/ are sent">
         <div className="row">
           <label className="btn ghost"><IFolder />Choose the calibration folder
             <input type="file" hidden multiple {...({ webkitdirectory: "", directory: "" } as any)} onChange={(e) => setFiles(Array.from(e.target.files || []))} /></label>

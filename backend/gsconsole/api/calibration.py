@@ -109,8 +109,9 @@ def _source_block(s: Session, g: models.Game, src: models.Source) -> dict:
 
 
 @router.get("/api/games/{slug}/calibration/download")
-def download(slug: str, cs=Depends(require_session), s: Session = Depends(get_db)):
-    """Presigned links to every camera's sample + a PowerShell script that lays the folder out."""
+def download(slug: str, folder: str | None = None, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """Presigned links to every camera's sample + a PowerShell script that lays the folder out (the page's folder
+    written in)."""
     g = runs.calibration_holder(s, game_by_slug(s, slug))
     env = environment_for(s, g.environment_id)
     cal = _active(s, g)
@@ -123,16 +124,9 @@ def download(slug: str, cs=Depends(require_session), s: Session = Depends(get_db
     for cam in sorted(cal.sample["start"]):
         key = f"{pre}/{g.slug}/sample/{cam}.mp4"
         urls[cam] = s3.generate_presigned_url("get_object", Params={"Bucket": env.bucket, "Key": key}, ExpiresIn=6 * 3600)
-    lines = ["$ErrorActionPreference = 'Stop'", "$Dest = Read-Host 'Folder for the sample (it is created)'",
-             "New-Item -ItemType Directory -Force $Dest | Out-Null"]
-    for cam, u in urls.items():
-        lines += [f"New-Item -ItemType Directory -Force (Join-Path $Dest '{cam}') | Out-Null",
-                  f"Write-Host 'downloading {cam} ...'",
-                  f"Invoke-WebRequest -Uri '{u}' -OutFile (Join-Path $Dest '{cam}\\{clip}.mp4')"]
-    lines += ["Write-Host 'Now unzip setup.zip into the same folder (rig.json + calib/), then run:'",
-              f"Write-Host ('  python preflight.py --config ' + (Join-Path $Dest 'rig.json') + ' --clip {clip}')"]
+    folder = folder or f"D:\\Gamescope\\calibration\\{g.slug}"
     audit(s, cs, "calibration.download", entity="calibration", entity_id=cal.id, game_id=g.id, details={"cameras": list(urls)})
-    return {"clip": clip, "urls": urls, "expires_hours": 6, "script": "\r\n".join(lines),
+    return {"clip": clip, "urls": urls, "expires_hours": 6, "script": calsvc.links_script(urls, folder, clip),
             "setup_zip": f"/api/games/{slug}/calibration/setup.zip"}
 
 
@@ -217,22 +211,10 @@ def keep(slug: str, cs=Depends(require_session), s: Session = Depends(get_db)):
     return {"library_key": lib, "copied": True}
 
 
-@router.post("/api/games/{slug}/calibration/upload")
-async def upload(slug: str, paths: str = Form(...), files: list[UploadFile] = File(...), cs=Depends(require_session),
-                 s: Session = Depends(get_db)):
-    """rig.json + calib/** from the calibrated folder (the page filters the folder to these before sending)."""
-    g = runs.calibration_holder(s, game_by_slug(s, slug))
-    env = environment_for(s, g.environment_id)
-    cal = _active(s, g)
-    if not cal:
-        cal = models.Calibration(game_id=g.id, state="new", created_by=cs.identity.arn,
-                                 sample={"clip": calsvc.sample_name(g.slug), "start": {}})
-        s.add(cal)
-        s.flush()
-    rels = json.loads(paths)
+async def _save_upload(rels: list, files: list[UploadFile], folder: Path) -> tuple[list, int]:
+    """rig.json + calib/** of a picked folder into `folder` (cleared first); anything else is dropped."""
     if len(rels) != len(files):
         raise HTTPException(400, "paths and files do not match")
-    folder = calsvc.work_dir(g.slug, cal.id)
     calsvc.clear(folder)
     folder.mkdir(parents=True, exist_ok=True)
     kept, total = [], 0
@@ -250,6 +232,122 @@ async def upload(slug: str, paths: str = Form(...), files: list[UploadFile] = Fi
         kept.append({"path": r, "size": len(data)})
     if not (folder / "rig.json").exists():
         raise HTTPException(400, "rig.json was not in the upload -- pick the sample folder (the one holding rig.json)")
+    return kept, total
+
+
+def _prep_cal(s: Session, g: models.Game) -> models.Calibration:
+    cal = _active(s, g)
+    if not cal or cal.state not in ("sample_ready", "uploaded", "ready") or not (cal.sample or {}).get("start"):
+        raise HTTPException(409, "cut the calibration clip first")
+    if (cal.sample or {}).get("imported"):
+        raise HTTPException(409, "this game runs on an imported rig -- nothing to prepare")
+    return cal
+
+
+@router.post("/api/games/{slug}/calibration/outlines")
+async def upload_outlines(slug: str, paths: str = Form(...), files: list[UploadFile] = File(...),
+                          cs=Depends(require_session), s: Session = Depends(get_db)):
+    """The pitch outlines (+ kit colours if you have them) for the box prep: rig.json + calib/** of the calibration
+    folder, every camera's roi.json required. Stored in the hub as <match>/calibration/prep/outlines.tar."""
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
+    env = environment_for(s, g.environment_id)
+    cal = _prep_cal(s, g)
+    if (cal.prep or {}).get("state") == "running":
+        raise HTTPException(409, "the box is preparing the clip now -- wait for it (or shut it down) before new outlines")
+    folder = calsvc.prep_dir(g.slug, cal.id)
+    kept, total = await _save_upload(json.loads(paths), files, folder)
+    try:
+        rig = json.loads((folder / "rig.json").read_text(encoding="utf-8-sig"))
+    except ValueError as e:
+        raise HTTPException(400, f"rig.json is not valid JSON: {e}") from e
+    cams = sorted(cal.sample["start"])
+    checks = calsvc.outline_checks(folder, cams)
+    missing = [c for c in checks if c["state"] == "missing"]
+    if missing:
+        raise HTTPException(400, "every camera needs its pitch outline before the box can run: missing "
+                            + ", ".join(c["detail"] for c in missing))
+    cp = cv.mod("calib_prep")
+    cv.hub_store(env, cs.aws(env.region)).put_bytes(f"{g.slug}/{cp.OUTLINES_KEY}", cp.outlines_tar(folder, rig))
+    cal.prep = {"state": "outlines", "files": kept, "cams": cams, "checks": checks, "kits": (folder / "calib" / "kits.json").exists(),
+                "outlines_at": models.now().isoformat(), "by": cs.identity.arn}
+    audit(s, cs, "calibration.outlines", entity="calibration", entity_id=cal.id, game_id=g.id,
+          details={"files": len(kept), "bytes": total, "kits": cal.prep["kits"]})
+    return {"calibration": _view(cal)}
+
+
+class PrepIn(BaseModel):
+    itype: str = calsvc.PREP_TYPE
+
+
+@router.post("/api/games/{slug}/calibration/prep")
+def start_prep(slug: str, body: PrepIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """One GPU box runs 8 (kit colours, only when none was uploaded) + 8b (anti-wobble) + 9c (boxes) of the
+    calibration clip on the uploaded outlines (ingest_box.sh mode prep -> CV calib_prep.py box)."""
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
+    env = environment_for(s, g.environment_id)
+    cal = _prep_cal(s, g)
+    prep = dict(cal.prep or {})
+    if prep.get("state") not in ("outlines", "ready", "failed"):
+        raise HTTPException(409, "upload the outlines first" if not prep else "the box is preparing the clip now")
+    if body.itype not in calsvc.PREP_TYPES:
+        raise HTTPException(400, f"the prep runs on {' or '.join(calsvc.PREP_TYPES)} (the image's engines are built for the A10G)")
+    cp = cv.mod("calib_prep")
+    mc = {"match": g.slug, "mode": "prep", "prep": {"clip": cal.sample["clip"], "cams": prep.get("cams") or sorted(cal.sample["start"]),
+                                                   "outlines": cp.OUTLINES_KEY, "result": cp.RESULT_KEY}}
+    sess = cs.aws(env.region)
+    try:
+        r = fleet.launch_box_mode(env, sess, g.slug, mc, itype=body.itype, vol_gb=200)
+    except Exception as e:         # noqa: BLE001
+        fail_audit("calibration.prep", cs, e, entity="game", entity_id=g.id, game_id=g.id)
+        raise HTTPException(400, "could not start the prep box: "
+                            + boxes.explain(s, sess.client("ec2", region_name=env.region), e)) from e
+    run = models.Run(game_id=g.id, kind="prep", match=g.slug, label="Calibration prep on a box", state="running",
+                     instance_id=r["instance_id"], started_at=models.now(),
+                     params={"prep": mc["prep"], "itype": body.itype, "previous_log": r.get("previous_log")},
+                     code_key=(r.get("code") or {}).get("key"), created_by=cs.identity.arn)
+    s.add(run)
+    s.flush()
+    prep.update(state="running", run_id=run.id, started_at=models.now().isoformat(), itype=body.itype)
+    for k in ("error", "summary", "ready_at"):
+        prep.pop(k, None)
+    cal.prep = prep
+    audit(s, cs, "calibration.prep", entity="calibration", entity_id=cal.id, game_id=g.id,
+          details={"instance": r["instance_id"], "itype": body.itype})
+    return {"calibration": _view(cal), "run": models.as_dict(run)}
+
+
+@router.get("/api/games/{slug}/calibration/prep/download")
+def prep_download(slug: str, folder: str | None = None, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """A presigned link to the box's work + the PowerShell that unpacks it into the calibration folder."""
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
+    env = environment_for(s, g.environment_id)
+    cal = _active(s, g)
+    if not cal or (cal.prep or {}).get("state") != "ready":
+        raise HTTPException(409, "the box has not finished preparing the clip")
+    cp = cv.mod("calib_prep")
+    clip = cal.sample["clip"]
+    key = f"{env.store_prefix.strip('/')}/{g.slug}/{cp.RESULT_KEY}".lstrip("/")
+    url = cs.aws(env.region).client("s3", region_name=env.region).generate_presigned_url(
+        "get_object", Params={"Bucket": env.bucket, "Key": key}, ExpiresIn=6 * 3600)
+    folder = folder or f"D:\\Gamescope\\calibration\\{g.slug}"
+    audit(s, cs, "calibration.prep_download", entity="calibration", entity_id=cal.id, game_id=g.id, details={"folder": folder})
+    return {"clip": clip, "url": url, "expires_hours": 6, "script": calsvc.prep_script(url, folder, clip)}
+
+
+@router.post("/api/games/{slug}/calibration/upload")
+async def upload(slug: str, paths: str = Form(...), files: list[UploadFile] = File(...), cs=Depends(require_session),
+                 s: Session = Depends(get_db)):
+    """rig.json + calib/** from the calibrated folder (the page filters the folder to these before sending)."""
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
+    env = environment_for(s, g.environment_id)
+    cal = _active(s, g)
+    if not cal:
+        cal = models.Calibration(game_id=g.id, state="new", created_by=cs.identity.arn,
+                                 sample={"clip": calsvc.sample_name(g.slug), "start": {}})
+        s.add(cal)
+        s.flush()
+    folder = calsvc.work_dir(g.slug, cal.id)
+    kept, total = await _save_upload(json.loads(paths), files, folder)
     try:
         rig = json.loads((folder / "rig.json").read_text(encoding="utf-8-sig"))
     except ValueError as e:

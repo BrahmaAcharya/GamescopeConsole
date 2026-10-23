@@ -196,14 +196,81 @@ def lock_block(clip: str, chapters: dict) -> dict:
 
 
 def rig_template(slug: str, cams: list[str], ref: str, folder_hint: str, dims_json: dict | None) -> dict:
-    """rig.json for the downloaded sample folder (Windows paths under the folder the user picks)."""
+    """rig.json for the downloaded sample folder (Windows paths under the folder the user picks).
+
+    ocr_backend none + ground_fit + an absolute cache_dir: c19's rig had all three and eve's was hand-fixed
+    (nextgame-1b) -- without cache_dir preflight's default is relative to wherever you run it (the CV checkout), and
+    the fleet keeps ocr_backend / ground_fit from the uploaded rig.json."""
     base = folder_hint.rstrip("\\/")
     rig = {"data_root": base, "out_root": f"{base}\\out", "calib_root": f"{base}\\calib", "cams": cams,
            "ref_cam": ref, "autocalib": True, "era_chain": True, "kits": "auto", "videos": False, "box_law": True,
-           "_note": f"Gamescope console: calibration sample for {slug}. Run preflight / run_clip on it, then upload rig.json + calib/."}
+           "ocr_backend": "none", "ground_fit": True, "cache_dir": f"{base}\\out\\fusion\\cache",
+           "_note": f"Gamescope console: calibration sample for {slug}. Click the outlines, prepare on a box, W, "
+                    f"autocalib_mark, then upload rig.json + calib/."}
     if dims_json:
         rig["dims"] = f"{base}\\calib\\pitch_dims.json"
     return rig
+
+
+def ps_quote(s: str) -> str:
+    """A PowerShell single-quoted literal."""
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def links_script(urls: dict, folder: str, clip: str) -> str:
+    """The calibration clip's download script, the folder written in (a Read-Host swallowed the next pasted line on
+    eve) and the progress bar off (Invoke-WebRequest's bar slows a 700 MB download several-fold)."""
+    lines = ["$ErrorActionPreference = 'Stop'", "$ProgressPreference = 'SilentlyContinue'",
+             f"$Dest = {ps_quote(folder)}", "New-Item -ItemType Directory -Force $Dest | Out-Null"]
+    for cam, u in urls.items():
+        lines += [f"New-Item -ItemType Directory -Force (Join-Path $Dest '{cam}') | Out-Null",
+                  f"Write-Host 'downloading {cam} ...'",
+                  f"Invoke-WebRequest -Uri '{u}' -OutFile (Join-Path $Dest '{cam}\\{clip}.mp4')"]
+    lines += ["Write-Host 'Done. Unzip setup.zip into the same folder (rig.json + calib/), then click the outlines.'"]
+    return "\r\n".join(lines)
+
+
+# ── the box prep (Option A): the outlines up, 8 + 8b + 9c on a GPU box, the results back ──────────────────────────
+
+PREP_TYPES = ("g5.2xlarge", "g5.xlarge")       # the image's TensorRT engines are built for the A10G (g5)
+PREP_TYPE = PREP_TYPES[0]                       # two 4K extractions at once want more than g5.xlarge's 16 GB
+
+
+def prep_dir(slug: str, cal_id: int) -> Path:
+    """Beside the calibration's upload folder (that one is cleared by every upload)."""
+    p = config.data_dir() / "games" / slug / "calibration" / f"{cal_id}-prep"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def outline_checks(folder: Path, cams: list[str]) -> list[dict]:
+    """What the box needs from the outlines upload: every camera's roi.json (missing = refused); near.json and the
+    kit colours are optional (without kits.json the box measures a proposal, step 8)."""
+    calib = folder / "calib"
+    out = []
+    for c in cams:
+        out.append({"key": f"roi:{c}", "label": f"{c}: pitch outline (ROI)",
+                    "state": "ok" if (calib / c / "roi.json").exists() else "missing", "detail": f"calib/{c}/roi.json"})
+    kits = (calib / "kits.json").exists()
+    out.append({"key": "kits", "label": "Team kit colours", "state": "ok" if kits else "warn",
+                "detail": "calib/kits.json" if kits else "none uploaded -- the box measures a proposal (step 8)"})
+    return out
+
+
+def prep_script(url: str, folder: str, clip: str) -> str:
+    """The box's work into the calibration folder: download, then calib_prep.py unpack (from the CV checkout)."""
+    return "\r\n".join([
+        "$ErrorActionPreference = 'Stop'", "$ProgressPreference = 'SilentlyContinue'",
+        f"$Folder = {ps_quote(folder)}",
+        f"$Tar = Join-Path $Folder 'prep_{clip}.tar.gz'",
+        "Write-Host 'downloading the box''s work ...'",
+        f"Invoke-WebRequest -Uri '{url}' -OutFile $Tar",
+        "if (Test-Path .\\calib_prep.py) {",
+        "    python calib_prep.py unpack --tar $Tar --folder $Folder",
+        "} else {",
+        "    Write-Host 'Downloaded. Now, from the CV checkout:'",
+        "    Write-Host ('  python calib_prep.py unpack --tar \"' + $Tar + '\" --folder \"' + $Folder + '\"')",
+        "}"])
 
 
 def clear(folder: Path):

@@ -26,7 +26,7 @@ class IngestIn(BaseModel):
 def ingest_state(slug: str, _=Depends(require_session), s: Session = Depends(get_db)):
     g = game_by_slug(s, slug)
     h = runs.source_holder(s, g)
-    rows = (s.query(models.Run).filter(models.Run.game_id.in_({g.id, h.id}), models.Run.kind.in_(("ingest", "sample")))
+    rows = (s.query(models.Run).filter(models.Run.game_id.in_({g.id, h.id}), models.Run.kind.in_(("ingest", "sample", "prep")))
             .order_by(models.Run.id.desc()).all())
     src = runs.source_of(s, g)
     files = []

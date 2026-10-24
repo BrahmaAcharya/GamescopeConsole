@@ -172,7 +172,7 @@ export default function Calibration({ game }: { game: any }) {
         ) : (
           <div className="stack">
             <ol className="small" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 8 }}>
-              <li>Click each camera's pitch outline, from the CV checkout (wheel zooms, Enter saves):
+              <li>Click each camera's pitch outline, from the CV checkout (wheel zooms, Enter saves). The clips arrive with card 2's script -- run it and unzip setup.zip into the folder first:
                 <Code text={cams.map((c) => `python define_roi.py --video "${folder}\\${c}\\${clip}.mp4" --out "${folder}\\calib\\${c}\\roi.json"`).join("\r\n")} />
                 <span className="muted">Kit colours: put a <code>kits.json</code> in <code>calib\</code> if you have one; without it the box measures a proposal (the Kit colours tab decides the game either way).</span></li>
               <li>Upload the outlines (pick the calibration folder; only rig.json and calib/ are sent):
@@ -191,7 +191,7 @@ export default function Calibration({ game }: { game: any }) {
                   </select>
                   <button className="btn" disabled={!prep || prep.state === "running" || busy === "prep"} onClick={startPrep}>{busy === "prep" ? "Starting…" : prep?.state === "ready" || prep?.state === "failed" ? "Prepare again" : "Prepare on a box"}</button>
                 </div></li>
-              <li>While it runs, the frame-lock (it needs no box): <code>python run_calib.py --config "{folder}\rig.json" --clip {clip}</code> -- Tab to each camera, a sharp event, dial, then <b>W</b>.</li>
+              <li>While it runs, the frame-lock (it needs no box; autocalib_mark refuses without it): <code>python run_calib.py --config "{folder}\rig.json" --clip {clip}</code> -- Tab to each camera, a sharp event, dial, then <b>W</b>.</li>
             </ol>
             <ErrorNote error={perr} />
             {prep?.state === "failed" && <div className="note bad small">The prep box failed: {prep.error}. Its log is below; fix what it names (often an outline) and prepare again.</div>}
@@ -209,7 +209,12 @@ export default function Calibration({ game }: { game: any }) {
             <div className="row"><button className="btn ghost" onClick={prepLinks} disabled={busy === "pdl"}>{busy === "pdl" ? "…" : "Get the download script"}</button></div>
             <ErrorNote error={derr} />
             {prepDl && <><p className="small">Run this in PowerShell from the CV checkout (link valid {prepDl.expires_hours} h): it downloads the box's work into <code>{folder}</code> and unpacks it.</p><Code text={prepDl.script} /></>}
-            <p className="small">Then the identity links and painted lines (<b>F</b> fits the maps): <code>python autocalib_mark.py --config "{folder}\rig.json" --clip {clip}</code></p>
+            <p className="small">The unpack prints the next doors. In order:</p>
+            <ol className="small" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
+              <li>The frame-lock, if you did not do it while the box ran -- <b>autocalib_mark refuses without it</b>: <code>python run_calib.py --config "{folder}\rig.json" --clip {clip}</code> (dial, then <b>W</b>).</li>
+              <li>The identity links and painted lines (<b>F</b> fits the maps): <code>python autocalib_mark.py --config "{folder}\rig.json" --clip {clip}</code></li>
+              <li>Upload the folder below.</li>
+            </ol>
           </div>
         ) : <p className="muted">{reused ? "Not needed for a reused calibration." : "Appears when the box has finished."}</p>}
       </Card>

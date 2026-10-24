@@ -270,6 +270,8 @@ def prep_script(url: str, folder: str, clip: str) -> str:
         "} else {",
         "    Write-Host 'Downloaded. Now, from the CV checkout:'",
         "    Write-Host ('  python calib_prep.py unpack --tar \"' + $Tar + '\" --folder \"' + $Folder + '\"')",
+        "    Write-Host 'It prints the next doors: the frame-lock first if it is not measured yet (run_calib, W --'",
+        "    Write-Host 'autocalib_mark refuses without it), then autocalib_mark (F fits the maps), then the upload.'",
         "}"])
 
 

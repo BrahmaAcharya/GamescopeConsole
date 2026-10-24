@@ -54,7 +54,9 @@ function Connected({ game, s, onChange }: { game: any; s: any; onChange: () => v
     <div className="grid">
       <Card className="s8" title={<>{s.kind === "drive" ? "Google Drive" : "Amazon S3"} <span className="muted" style={{ fontSize: 13 }}>· {AUTH_WORD[s.auth] || s.auth}</span></>}
         hint={s.tested_at ? `tested ${dateLong(s.tested_at)}` : "not tested by the console"}
-        right={<><button className="btn quiet sm" onClick={onChange}>Change the source</button><button className="btn sm" onClick={() => nav(`/games/${game.slug}/marks`)}>Next: phase marks</button></>}>
+        right={<><button className="btn quiet sm" onClick={onChange}>Change the source</button>{game.role === "game"
+          ? <button className="btn sm" onClick={() => nav(`/games/${game.slug}/copy`)}>Next: copy the footage</button>
+          : <button className="btn sm" onClick={() => nav(`/games/${game.slug}/marks`)}>Next: phase marks</button>}</>}>
         <dl className="kv">
           {s.kind === "drive" ? <><dt>Folder</dt><dd className="mono small">{s.drive_root_folder_id}</dd></> : <><dt>Bucket</dt><dd className="mono small">s3://{s.s3_bucket}/{s.s3_prefix}</dd></>}
           {s.identity && <><dt>Identity</dt><dd className="mono small">{s.identity}</dd></>}

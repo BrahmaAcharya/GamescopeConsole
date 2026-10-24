@@ -160,6 +160,7 @@ def test_the_sync_marks_the_prep_ready_with_the_box_summary_or_failed(signed_in,
             assert r.status_code == 200, r.text
             sc = r.json()["script"]
             assert "$Folder = 'D:\\Cal\\cob'" in sc and "prep_cob_cal.tar.gz" in sc and "calib_prep.py unpack" in sc
+            assert "frame-lock first" in sc and "run_calib" in sc and "autocalib_mark refuses without it" in sc
             assert "calibration/prep/prep.tar.gz" in r.json()["url"]
         else:
             assert prep["state"] == "failed" and "code 2" in prep["error"]

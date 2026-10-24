@@ -60,9 +60,14 @@ def _finish(st: dict, order: list) -> dict:
     return {"stages": stages, "current": current}
 
 
-def _source_state(src, imported) -> tuple[str, str]:
-    if src and (src.tested_at or imported):
-        return "done", ("Google Drive" if src.kind == "drive" else "S3") + (f" · {len(src.cams or {})} cameras" if src.cams else "")
+def _source_state(src, imported, copied: bool = False) -> tuple[str, str]:
+    """Footage is done once the source is proved: the console's own test at connect, an imported game, or a FINISHED
+    COPY -- the copy box read every chapter through the source. The existing-token route (the SSM rclone token) is
+    never tested by the console, which never reads that secret, so before this the first game connected that way
+    (cob, 24 Oct) could never open its Runs tab."""
+    if src and (src.tested_at or imported or copied):
+        what = ("Google Drive" if src.kind == "drive" else "S3") + (f" · {len(src.cams or {})} cameras" if src.cams else "")
+        return "done", what + (" · proved by the copy" if copied and not (src.tested_at or imported) else "")
     if src:
         return "now", "connected, not tested yet"
     return "now", "choose Google Drive or S3"
@@ -137,9 +142,9 @@ def _game_overview(s: Session, game: models.Game) -> dict:
     def put(key, state, what):
         st[key] = {"state": state, "what": what}
 
-    put("source", *_source_state(src, imported))
     copies = [r for r in s.query(models.Run).filter_by(game_id=game.id, kind="ingest").order_by(models.Run.id)
               if (r.params or {}).get("mode") == "copy"]
+    put("source", *_source_state(src, imported, copied=any(r.state == "done" for r in copies)))
     if imported and not copies:
         put("copy", "done", "footage in S3")
     elif src and src.kind == "s3":
@@ -278,7 +283,8 @@ def _legacy_overview(s: Session, game: models.Game) -> dict:
         st[key] = {"state": state, "what": what}
 
     imported = game.imported
-    put("source", *_source_state(src, imported))
+    put("source", *_source_state(src, imported, copied=any(r.state == "done" and (r.params or {}).get("mode") == "copy"
+                                                            for r in ingest)))
 
     cam = marks_complete(marks)
     if cam or (imported and game.plan):

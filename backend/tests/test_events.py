@@ -352,7 +352,7 @@ def test_a_zip_built_before_stats_json_previews_as_the_next_version(hub, monkeyp
     j = _wait(c, _post(c, "/api/games/tst/events/preview", halves=["h1", "h2"], by="op").json()["job"]["id"])
     assert j["state"] == "ready", j["log"]
     assert [(p["phase"], p["new"], p["refresh"]) for p in j["parts"]] == \
-        [("h1", "tst_h1_data_v4.zip", ["players/stats.json"])]          # h2 has no players/: nothing to apply
+        [("h1", "tst_h1_data_v4.zip", ["players/stats.json", "players/*.json possession.pct_of_possessed"])]   # h2: nothing
     assert j["drift"] == 0 and not j["parts"][0]["rows"]
     assert any("lacks players/stats.json" in ln for ln in j["log"])
     r = c.post(f"/api/events/jobs/{j['id']}/apply", json={})
@@ -535,3 +535,27 @@ def test_c19_the_users_verdict_is_carried_by_v3_and_a_new_one_applies_as_v4(tmp_
     assert {x["id"]: x["verdict"]["applied_version"] for x in d["goals"] if x["verdict"]} == \
         {"GOAL-30488": 3, "GOAL-58652": 4}
     assert all(x["state"] == "carried" for x in d["goals"] if x["verdict"])
+
+
+def test_preview_counts_the_games_display_colours_as_a_change_and_hands_them_to_the_reship(hub, monkeypatch):
+    """cob-analysis-3 (27 Oct): cob's zips told the app to draw the blue slot green. A game whose Kits tab names a
+    display hex the newest zip does not carry gets a new version with no verdict at all, and the reship is handed
+    the game's colours (CV events_reship.refresh_needed / reship team_display=)."""
+    c = hub.client
+    seen = {}
+    real = _fake_reship()
+
+    def reship(*a, **kw):
+        seen["team_display"] = kw.get("team_display")
+        return real(*a, **kw)
+    monkeypatch.setattr(cv.mod("events_reship"), "reship", reship)
+    kits = {"hue_ranges": {"blue": {"hue": [[93, 113]], "sat_min": 70, "display": "#1E6FD9"},
+                           "yellow": {"hue": [[0, 5], [163, 180]], "sat_min": 58}}}
+    assert c.put("/api/games/tst/kits", json={"kits": kits, "keepers": []}).status_code == 200
+    r = _post(c, "/api/games/tst/events/preview", halves=["h1"], by="Kare4UAI")
+    assert r.status_code == 202, r.text
+    j = _wait(c, r.json()["job"]["id"])
+    assert j["state"] == "ready", j
+    p = j["parts"][0]
+    assert any(x.startswith("meta.json team_display") for x in p["refresh"]), p["refresh"]
+    assert seen["team_display"] == {"referee": "#888888", "blue": "#1E6FD9", "yellow": "#D82738"}

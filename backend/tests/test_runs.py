@@ -132,6 +132,15 @@ def test_moments_and_kits_live_on_the_game(signed_in):
     with db.session() as s:
         run = s.query(models.Game).filter_by(slug=sm["slug"]).one()
         assert runs.kits_of(s, run) == (kits, ["yellow:1:2"])
+    # cob-analysis-3: a slot's display hex (the colour the app draws) is checked and shown; the bands' first arc otherwise
+    bad = {"hue_ranges": {"blue": {"hue": [[101, 112]], "display": "navy"}}}
+    assert signed_in.put("/api/games/cob28s1/kits", json={"kits": bad, "keepers": ["yellow:1:2"]}).status_code == 400
+    kits2 = {"hue_ranges": {"blue": {"hue": [[93, 113], [20, 40]], "sat_min": 70, "display": "#1e6fd9"},
+                            "yellow": {"hue": [[0, 5], [163, 180]], "sat_min": 58}}}
+    k2 = signed_in.put("/api/games/cob28s1/kits", json={"kits": kits2, "keepers": ["yellow:1:2"]}).json()
+    assert k2["display"] == {"referee": "#888888", "blue": "#1E6FD9", "yellow": "#D82738"}
+    k3 = signed_in.put("/api/games/cob28s1/kits", json={"kits": kits, "keepers": ["yellow:1:2"]}).json()
+    assert k3["display"]["blue"] == k3["display"]["blue"].upper() and k3["display"]["blue"] != "#1E6FD9"
 
 
 def test_a_grouped_run_keeps_its_own_calibration(signed_in):

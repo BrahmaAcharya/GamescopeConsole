@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import models
+from .. import cv, models
 from ..deps import audit, environment_for, game_by_slug, get_db, require_session
 from ..services import check, journey, runs, snapshot
 
@@ -168,6 +168,7 @@ def create_run(slug: str, body: RunIn, cs=Depends(require_session), s: Session =
 # -- kit colours + keepers (a game's opponent) ------------------------------------------------
 
 KEEPER_RE = re.compile(r"[a-z]+:[A-Za-z0-9#]+:[1-9]")
+HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}")                   # a slot's display hex (cob-analysis-3)
 
 
 class KitsIn(BaseModel):
@@ -188,14 +189,28 @@ def _check_kits(kits: dict) -> list[str]:
         for b in bands:
             if not (isinstance(b, list) and len(b) == 2 and all(isinstance(x, (int, float)) and 0 <= x <= 180 for x in b)):
                 probs.append(f"{label}: a hue band is [low, high] within 0-180 (got {b!r})")
+        disp = v.get("display") if isinstance(v, dict) else None
+        if disp is not None and not (isinstance(disp, str) and HEX_RE.fullmatch(disp)):
+            probs.append(f"{label}: display is the hex the app draws the team with, e.g. \"#1E6FD9\" (got {disp!r})")
     return probs
+
+
+def _display(kits) -> dict:
+    """{slot: hex} the app will draw each team with, from these kits (CV pipeline.team_display.from_kits); {} when
+    none are set here or the CV checkout predates the module."""
+    if not kits or not cv.available():
+        return {}
+    try:
+        return dict(cv.mod("team_display").from_kits(kits))
+    except ImportError:
+        return {}
 
 
 def _kits_view(s: Session, g: models.Game) -> dict:
     cal = runs.calibration_of(s, g, ready=True)
     measured = bool(cal and any((f.get("path") or "").replace(chr(92), "/").endswith("calib/kits.json") for f in (cal.files or [])))
     return {"game": g.slug, "kits": g.kits, "keepers": g.keepers or [], "hash": runs.kits_hash(g.kits, g.keepers or []),
-            "measured_on_calibration": measured}
+            "measured_on_calibration": measured, "display": _display(g.kits)}
 
 
 @router.get("/{slug}/kits")

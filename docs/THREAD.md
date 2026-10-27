@@ -527,5 +527,22 @@ imported sample stays active forever), the Ship tab lists the hub per load, the 
 game tabs (Process / Check / Ship / Slice / Verify / Players) and Fleet still take the three rules. Optional: pin the
 rest of requirements.txt (dash-1c pinned only boto3 / botocore).
 
+### 27 Oct, cob-1: THE DISPLAY COLOUR THE APP DRAWS + THE PER-PLAYER POSSESSION KEYS REACH A DELIVERED ZIP THROUGH APPLY (user: "let's fix that so that I can ship the correct bundle")
+The cob zips told the app to draw the blue slot GREEN (`meta.json team_display.blue = #27D84F`): CV's `band_hex` averaged
+every hue band of the slot, and the slot pasted in this game's Kits tab holds more than its kit band. CV (its HANDOFF
+cob-analysis-3) now draws the FIRST ARC of a slot's bands, or the slot's own `"display": "#RRGGBB"` hex beside the bands
+(`pipeline/team_display.py`), and the per-player JSON ships `possession.pct_of_possessed` (all teams) beside a
+`pct_of_team_possessed` that now means what it says. HERE: `services/events.py` `_preview` reads the game's kits
+(`runs.kits_of`), `team_display_of` = `pipeline.team_display.from_kits` (None when the game holds no kits: the zip keeps
+its colours), `refresh_needed` = CV `events_reship.refresh_needed(zf, disp)` (a differing display colour, player files
+without the key, stats.json -- each counts as a change, so Apply makes the next version with no verdict; an older CV
+checkout answers `missing_current`), the reship call carries `team_display=disp`; `api/games.py` `_check_kits` validates
+a slot's `display` hex, `_kits_view` returns `display` ({slot: hex} the app will draw) and the Kits tab shows it as a
+column "The app draws it" (swatch + hex), the help text and placeholder name the field. Tests: test_runs (the display
+round trip, a bad hex refused), test_events (+1: a game whose kits name a hex the zip lacks previews a new version with
+no verdict and the reship receives the colours; one expectation moved -- a player file from before the key is a change
+too); 33 pass in the two files. OPERATOR RECIPE for cob: rebuild the container (the CV checkout changed), Kits tab ->
+blue slot `"display": "#1E6FD9"` -> Save -> Verify -> Preview (both halves) -> Apply -> Ship.
+
 **THE THREAD RESUMES HERE**: read dash-1 .. dash-1e; the next screen or the parked first-load fix, whichever the user
 names. Tests: `python -m pytest backend/tests -q` on SQLite, `CONSOLE_TEST_PG=...` for Postgres (dash-1d).

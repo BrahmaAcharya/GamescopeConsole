@@ -1410,7 +1410,7 @@ def classify(rows: list, zones: list) -> list:
 
 def _preview(job: ApplyJob) -> None:
     job.state = "running"
-    from . import slices
+    from . import runs, slices
     er, md = cv.mod("events_reship"), cv.mod("match_deliver")
     try:
         job.work = root() / "jobs" / job.id
@@ -1437,6 +1437,7 @@ def _preview(job: ApplyJob) -> None:
                 doc = doc_for(s, game, ph)
                 zones = _verdict_zones(hv, vs)
                 changed = bool(zones)
+                kits, _keepers = runs.kits_of(s, game)
             score = None
             k = order.index(ph)
             if k > 0:
@@ -1450,9 +1451,11 @@ def _preview(job: ApplyJob) -> None:
             zpath = zip_local(store, job.slug, hv.key)
             # stats-4 (CV, user: "any changes that I did upgraded the version"): a zip that lacks what a delivery built
             # today carries (players/stats.json) is a change too -- the next version rebuilds it, and Ship sends that
-            missing = getattr(er, "missing_current", lambda names: [])
+            # cob-analysis-3: so is a display colour the Kits tab names and the zip does not carry, and player files
+            # from before the per-player possession keys -- the next version rebuilds them
+            disp = team_display_of(kits)
             with zipfile.ZipFile(zpath) as zf:
-                refresh = list(missing(zf.namelist()))
+                refresh = list(refresh_needed(er, zf, disp))
             if ph in job.asked and not changed and not refresh and (score is None or score == base_start):
                 job.note(f"  {ph}: its newest zip ({hv.name}) carries every verdict -- nothing to apply")
                 continue
@@ -1462,7 +1465,7 @@ def _preview(job: ApplyJob) -> None:
                 job.note(f"  {hv.name} lacks {', '.join(refresh)}: the next version adds it")
             job.note(f"  {hv.name} + {len(doc['verdicts'])} verdict(s) -> {er.zip_name(clip, ver)}")
             r = er.reship(zpath, job.work / ph, ver, doc, score_start=score, work=job.work / f"w_{ph}",
-                          python=sys.executable, repo=config.cv_repo(), log=job.log)
+                          python=sys.executable, repo=config.cv_repo(), log=job.log, team_display=disp)
             rows = classify(er.diff_rows(r["base_events_csv"], r["events_csv"]), zones)
             end = r["score_end"]
             base_end = (hv.events_meta or {}).get("score_end")
@@ -1501,6 +1504,29 @@ def _preview(job: ApplyJob) -> None:
         if job.state != "ready":
             job.ended = models.now()
             _audit(job, "events.preview")
+
+
+def team_display_of(kits) -> dict | None:
+    """{slot: hex} the game draws its teams with, from the Kits tab's kits.json (CV pipeline.team_display.from_kits:
+    a slot's own `display` hex, else the first arc of its bands; cob-analysis-3 -- cob's zips told the app to draw
+    the blue slot green). None when the game holds no kits: the zip keeps the colours it shipped with (the
+    calibration clip's own measurement, which the console does not hold)."""
+    if not kits:
+        return None
+    try:
+        return dict(cv.mod("team_display").from_kits(kits))
+    except ImportError:                                  # an older CV checkout: the zip keeps its colours
+        return None
+
+
+def refresh_needed(er, zf, disp) -> list:
+    """What a new version changes beyond the verdicts: CV events_reship.refresh_needed (the display colours, the
+    per-player possession keys, stats.json); an older checkout answers missing_current (stats.json alone)."""
+    fn = getattr(er, "refresh_needed", None)
+    if fn is not None:
+        return list(fn(zf, disp))
+    missing = getattr(er, "missing_current", lambda names: [])
+    return list(missing(zf.namelist()))
 
 
 def _why(e: BaseException) -> str:

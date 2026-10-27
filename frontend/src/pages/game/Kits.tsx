@@ -44,17 +44,18 @@ export default function Kits({ game }: { game: any }) {
           {d.measured_on_calibration && !d.kits ? " The calibration clip's own measurement is used until you set one here." : ""}</p>
         {Object.keys(bands).length > 0 && (
           <table className="t">
-            <thead><tr><th>Team label</th><th>Hue bands (0-180)</th><th>Saturation floor</th></tr></thead>
+            <thead><tr><th>Team label</th><th>Hue bands (0-180)</th><th>Saturation floor</th><th>The app draws it</th></tr></thead>
             <tbody>{Object.entries(bands).map(([label, v]: any) => (
               <tr key={label}><td className="mono">{label}</td>
                 <td className="mono small">{JSON.stringify(Array.isArray(v) ? v : v.hue)}</td>
-                <td className="mono small">{!Array.isArray(v) && v.sat_min != null ? v.sat_min : "—"}</td></tr>
+                <td className="mono small">{!Array.isArray(v) && v.sat_min != null ? v.sat_min : "—"}</td>
+                <td className="mono small">{d.display?.[label] ? <><span style={{ display: "inline-block", width: 12, height: 12, background: d.display[label], border: "1px solid #999", marginRight: 6, verticalAlign: "middle" }} />{d.display[label]}</> : "—"}</td></tr>
             ))}</tbody>
           </table>
         )}
-        <Field label="kits.json" help="Paste the file suggest_kits writes (calib\kits.json), after checking its contact sheet." full>
+        <Field label="kits.json" help={'Paste the file suggest_kits writes (calib\\kits.json), after checking its contact sheet. A slot\'s "display": "#1E6FD9" beside its bands is the colour the app draws that team with; set it when a slot holds more than its own kit band (a keeper folded in), else the app gets the first band\'s hue.'} full>
           <textarea className="textarea mono" style={{ minHeight: 180 }} value={text} onChange={(e) => setText(e.target.value)}
-            placeholder={'{\n  "hue_ranges": {\n    "blue": {"hue": [[101, 112]], "sat_min": 90},\n    "yellow": {"hue": [[0, 30], [160, 180]], "sat_min": 90}\n  }\n}'} />
+            placeholder={'{\n  "hue_ranges": {\n    "blue": {"hue": [[101, 112]], "sat_min": 90, "display": "#1E6FD9"},\n    "yellow": {"hue": [[0, 30], [160, 180]], "sat_min": 90}\n  }\n}'} />
         </Field>
         {parseErr && <div className="note bad small">{parseErr}</div>}
         <Field label="Keeper rules" help="Optional. When a keeper reads as an outfield colour's number, e.g. yellow:1:2 (Sep-19: both keepers read as yellow #1). Comma-separated." full>

@@ -493,3 +493,14 @@ code SIGNED IN ("assumed until ..."). The one difference: the image, rebuilt tod
 boto3 / botocore 1.43.119 (its clock was right: checked with a local run of the image); the laptop has 1.43.106.
 Pinned `boto3==1.43.106` + `botocore==1.43.106` in backend/requirements.txt (the pair resolves). Lesson: a rebuild is a
 silent upgrade of every open-ended requirement; the sign-in path never changed. Needs `docker compose up -d --build`.
+
+### 27 Oct, dash-1d: THE POSTGRES BRANCH, PROVED ON POSTGRES (user: "function jsonb_path_query_array(jsonb, character varying) does not exist")
+dash-1's snapshot passed every test and failed on RDS: SQLAlchemy bound the jsonpath as a varchar, and the suite runs
+on SQLite, so the Postgres branch had never executed. Fixed (a typed `'...'::jsonpath` literal, a constant of ours) and
+proved the way it should have been the first time: a scratch Postgres 16 on this laptop (`docker run postgres:16-alpine`,
+port 5433; never RDS), the Cobham history backfilled into it, the nine endpoints dumped -- the same as the SQLite
+baseline on every one once the rows' own created/updated timestamps are ignored (that backfill ran at another time),
+plus one tie-order difference in the untouched Check tab (`order_by(idx)` with equal idx); the list is 1 statement on
+Postgres too. THE SUITE NOW RUNS ON POSTGRES ON REQUEST: `CONSOLE_TEST_PG=postgresql://user:pw@127.0.0.1:5433/db`
+gives every test a schema of its own on that server (`t_<id>`, dropped after); unset = SQLite as before. Needs
+`docker compose up -d --build`.

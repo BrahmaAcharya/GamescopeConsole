@@ -17,15 +17,38 @@ MATCH_FOLDER = Path(r"D:\Gamescope\Cobham-19-Sep")
 
 @pytest.fixture()
 def tmp_db(monkeypatch):
+    """A fresh database per test: SQLite in a temp folder, or -- with CONSOLE_TEST_PG set to a Postgres URL (a
+    scratch server, never RDS) -- a schema of its own on that server, dropped after. The Postgres mode exists because
+    a dialect-only bug (dash-1d, 27 Oct: a jsonpath bound as varchar) passed every SQLite test and failed on RDS."""
     d = tempfile.mkdtemp(prefix="gstest_")
-    url = f"sqlite:///{Path(d) / 'console.db'}".replace("\\", "/")
+    pg = os.environ.get("CONSOLE_TEST_PG", "").strip()
+    schema = None
+    if pg:
+        import uuid
+        schema = "t_" + uuid.uuid4().hex[:10]
+        url = pg
+        monkeypatch.setenv("CONSOLE_DB_SCHEMA", schema)
+    else:
+        url = f"sqlite:///{Path(d) / 'console.db'}".replace("\\", "/")
+        monkeypatch.delenv("CONSOLE_DB_SCHEMA", raising=False)
     monkeypatch.setenv("CONSOLE_DATABASE_URL", url)
     monkeypatch.setenv("CONSOLE_DATA_DIR", d)
     from gsconsole import db
     db.reset()
     db.migrate()
     yield url
+    eng = db.engine()
     db.reset()
+    if schema:
+        from sqlalchemy import text
+        if eng is not None:
+            eng.dispose()
+        e = db.make_engine(url)
+        try:
+            with e.begin() as c:
+                c.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        finally:
+            e.dispose()
 
 
 @pytest.fixture()

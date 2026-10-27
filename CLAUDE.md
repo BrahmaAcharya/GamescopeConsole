@@ -32,5 +32,8 @@ https://claude.ai/artifact/HgQQeHYcU59NSBDZD98m3C (signed off 1 Oct 2026). Threa
 ```
 .venv\Scripts\python.exe scripts\dev_server.py --db sqlite:///C:/tmp/console.db --dev-signin
 cd backend; ..\.venv\Scripts\python.exe -m pytest -q
+# the same suite on a scratch Postgres (a local docker, never RDS) -- run it for anything touching SQL:
+#   docker run -d --name gs-scratch-pg -e POSTGRES_PASSWORD=scratch -e POSTGRES_USER=gs -e POSTGRES_DB=gs -p 127.0.0.1:5433:5432 postgres:16-alpine
+#   $env:CONSOLE_TEST_PG = "postgresql://gs:scratch@127.0.0.1:5433/gs"; cd backend; ..\.venv\Scripts\python.exe -m pytest -q
 cd frontend; npx tsc -p tsconfig.json --noEmit; npx vite build
 ```

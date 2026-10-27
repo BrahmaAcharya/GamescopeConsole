@@ -203,6 +203,10 @@ scripts/                 backfill_processed.py, dev_server.py
 
 ## Tests
 
+The suite runs on SQLite by default. Set `CONSOLE_TEST_PG` to a scratch Postgres URL (a local docker, never RDS) and
+every test gets a schema of its own there -- run it for any change that touches SQL (a Postgres-only bug passed
+the SQLite suite on 27 Oct).
+
 ```powershell
 cd backend; ..\.venv\Scripts\python.exe -m pytest -q          # moto for AWS, SQLite; the c19 tests need the match folder
 cd frontend; npx tsc -p tsconfig.json --noEmit; npm run build

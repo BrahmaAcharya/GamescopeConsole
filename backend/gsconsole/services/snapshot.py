@@ -166,7 +166,9 @@ def load(s: Session, scope) -> Snapshot:
     # plan.json rides as two numbers only: its window count and its windows' halves (the Ship stage's halves)
     if dialect == "postgresql":
         n_windows = func.jsonb_array_length(G.plan["windows"])
-        plan_halves = func.jsonb_path_query_array(G.plan, "$.windows[*].half")
+        # the path must be a jsonpath, not a bound varchar (RDS, 27 Oct: "function jsonb_path_query_array(jsonb,
+        # character varying) does not exist"); a constant of ours, so a typed literal is safe
+        plan_halves = func.jsonb_path_query_array(G.plan, literal_column("'$.windows[*].half'::jsonpath"))
     else:
         n_windows = func.json_array_length(G.plan, "$.windows")
         each = func.json_each(G.plan, "$.windows").table_valued("value")

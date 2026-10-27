@@ -171,6 +171,11 @@ New game has two front doors, **Full game** and **Small clip**; the journey is t
   part whose newest zip does not carry every verdict. A laptop verdict file (the confirm page's `events_hitl.json`)
   imports on the tab with its author and time. The clips, crops and close-ups stay on the app's disk.
 
+- **The Games screen** (the dashboard) is one request answered from one database round trip: every game with
+  its runs and their journeys. A game's runs fold under a `+`. The page paints at once from this browser's copy of
+  its last answer (after the hourly sign-out too) and checks with the server in the background; **Refresh** asks
+  again; while a game is processing it checks every 30 s on its own. Sign out clears the copy.
+
 ## The pipeline side
 
 The console needs these in the CV checkout (all opt-in; every existing command is unchanged):

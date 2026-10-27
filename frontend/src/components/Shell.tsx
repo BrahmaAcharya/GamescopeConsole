@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { post } from "../lib/api";
+import { clearCaches } from "../lib/cache";
 import { clock } from "../lib/format";
 import { useMe } from "../lib/session";
 import { IChevDown, IEye, IFleet, IGames, IGear, IList, Mark } from "./icons";
@@ -51,7 +52,7 @@ export function Shell({ title, crumbs, tools, children }: { title: ReactNode; cr
                   <div className="mh">Signed in as <b>{d.name}</b><br />{d.mode === "sso" ? "IAM Identity Center" : d.mode === "mfa_role" ? "IAM user + MFA" : "AWS profile (long-lived keys)"} · account {d.account}<br />Session ends {clock(d.expires_at, true)}</div>
                   <Link className="mi" to="/settings" onClick={() => setOpen(false)}>Settings</Link>
                   <Link className="mi" to="/activity" onClick={() => setOpen(false)}>Activity log</Link>
-                  <button className="mi" onClick={async () => { await post("/api/auth/sign-out"); qc.clear(); nav("/signin"); }}>Sign out</button>
+                  <button className="mi" onClick={async () => { await post("/api/auth/sign-out"); qc.clear(); clearCaches(); nav("/signin"); }}>Sign out</button>
                 </div>
               )}
             </button>

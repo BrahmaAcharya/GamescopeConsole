@@ -447,3 +447,29 @@ Tests backend/tests/test_calibration_prep.py (8) + the full suite; tsc clean; pr
 error shown in card 4). CV side dry-run proved on scratch eve cuts (box leg -> unpack -> preflight 8 / 8b / 9c OK).
 **The user's next:** rebuild the container (migration 0007: `docker compose -f D:\Gamescope\Console\docker-compose.yml
 up -d --build`), then the new Cobham game: New game -> footage -> marks -> Calibration (pitch 110 x 63, c19's measure).
+
+### 27 Oct, dash-1: THE DASHBOARD IN ONE ROUND TRIP + THIS BROWSER'S COPY (user: "any good app should give results in a fraction of a second ... do not make those many round trips to DB ... the UI can show the top level with a plus ... cache in the local storage ... a refresh button")
+Measured first (a scratch SQLite backfill of Cobham-19-Sep, count of SQL statements per request): the Games screen
+read NO AWS service -- it read Postgres 77 times for one game with four runs (every overview asked its own questions:
+marks, runs, units, deliveries, windows, review marks, verdicts; a run's overview computed up to three times), each
+statement a round trip to RDS, and the list refetched every 30 s. Built, the user's design: **(1)** `services/snapshot.py`
+-- ONE SELECT whose columns are the JSON arrays of every table the overviews read (json_agg / json_build_object on
+Postgres, json_group_array / json_object on SQLite; plan.json rides only as its window count + its halves), scoped to
+the games asked for; `journey` computes every overview from the snapshot (`overview_of`, each run's once per snapshot;
+`overview(session, game)` keeps its signature and loads a one-game snapshot). `/api/games` = 1 statement whatever the
+number of games; the game page (`/api/games/<slug>`) one snapshot for the game and its runs. PROOF: the JSON of all
+nine endpoints (both list variants, the game page, every run page, two Check tabs) byte-identical to the pre-rewrite
+code on the scratch backfill. **(2)** the Games page folds a game's runs under a `+` (the top level first; the runs are
+in the same answer, the fold state remembered in this browser, `gs.ui.games.open`). **(3)** `lib/cache.ts`
+`useCachedQuery`: this browser's copy of the answer (`localStorage` `gs.cache.<key>`) paints the page at once -- after
+the hourly sign-out too -- while the server is asked in the background ("from this browser's copy of hh:mm, checking
+with the server…" -> "updated hh:mm"); **Refresh** asks again; the list auto-checks every 30 s only while a game is
+processing; an explicit Sign out clears the copies (a 401 never does). `/api/setup` (the gate on every load, 4
+statements) is cached the same way. Previewed on the scratch console with the server slowed to 6 s: the page painted
+from the copy, then updated. Pins backend/tests/test_dashboard.py (4: one statement for the list, one for a game's
+overview, the hierarchy's content on both game shapes, the run page == the list's row); full suite 177; tsc + vite
+clean. **The rest of the screens follow the same three rules, one screen at a time (the user: "we want all the screens
+to show the data instantly").** Noted for later: `pool_pre_ping` costs one extra round trip per request; the
+background poll (`sync.tick`, 15 s) reads one S3 status file per unit of every ACTIVE run -- an imported sample whose
+data units never existed (smp: 15 of 17 done) stays active and is re-read every tick; the Ship tab lists the hub
+(one HEAD per object) every 20 s; the Fleet page asks ASG / SQS / S3 every 20 s.

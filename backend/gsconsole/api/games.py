@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import models
 from ..deps import audit, environment_for, game_by_slug, get_db, require_session
-from ..services import check, journey, runs
+from ..services import check, journey, runs, snapshot
 
 router = APIRouter(prefix="/api/games", tags=["games"])
 SLUG = re.compile(r"[a-z][a-z0-9]{1,11}")
@@ -30,14 +30,14 @@ class GameIn(BaseModel):
 
 @router.get("")
 def list_games(include_archived: bool = False, _=Depends(require_session), s: Session = Depends(get_db)):
-    q = s.query(models.Game)
-    if not include_archived:
-        q = q.filter(models.Game.archived.is_(False))
+    """The dashboard: every game with its runs and their journeys, from ONE database round trip (services.snapshot;
+    27 Oct, the user's ruling -- it used to ask 77 questions for one game with four runs)."""
+    snap = snapshot.load_list(s, include_archived)
     out = []
-    for g in q.filter(models.Game.parent_id.is_(None)).order_by(models.Game.played_on.desc().nullslast(), models.Game.id.desc()):
-        row = {**journey.public_game(g), "overview": journey.overview(s, g)}
+    for g in snap.parents(include_archived):
+        row = {**journey.public_row(g), "overview": journey.overview_of(snap, g)}
         if runs.is_game(g):
-            row["runs"] = [{**journey.public_game(r), "overview": journey.overview(s, r)} for r in runs.runs_of(s, g)]
+            row["runs"] = [{**journey.public_row(r), "overview": journey.overview_of(snap, r)} for r in snap.children(g)]
         out.append(row)
     return out
 
@@ -82,11 +82,13 @@ def get_game(slug: str, _=Depends(require_session), s: Session = Depends(get_db)
     env = s.get(models.Environment, g.environment_id) if g.environment_id else None
     src = runs.source_of(s, g)
     p = runs.parent(s, g)
-    return {**journey.public_game(g), "overview": journey.overview(s, g),
+    snap = snapshot.load_for(s, g)                    # the game and its runs' overviews from one round trip
+    me = snap.game(g.id)
+    return {**journey.public_row(me), "overview": journey.overview_of(snap, me),
             "environment": {"id": env.id, "name": env.name, "region": env.region, "bucket": env.bucket} if env else None,
             "source": models.as_dict(src) if src else None,
             "parent": {"slug": p.slug, "name": p.name, "kind": p.kind} if p else None,
-            "runs": [{**journey.public_game(r), "overview": journey.overview(s, r)} for r in runs.runs_of(s, g)]
+            "runs": [{**journey.public_row(r), "overview": journey.overview_of(snap, r)} for r in snap.children(me)]
             if runs.is_game(g) else []}
 
 

@@ -385,3 +385,8 @@ table.t th.num { text-align: right; }
 .players-t td { white-space: nowrap; }
 h4.sub { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; }
 .pitch svg { display: block; width: 100%; height: auto; border-radius: var(--r); }
+
+/* the Games list: a game's runs fold under a + (27 Oct: the top level first, the rest on a click) */
+table.t button.fold { width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink-2); font-size: 14px; line-height: 1; padding: 0; cursor: pointer; flex: none; margin-top: 1px; font-family: var(--font-data); }
+table.t button.fold:hover { background: var(--accent-wash); color: var(--accent-deep); border-color: var(--accent-soft); }
+table.t .fold.none { display: inline-block; width: 20px; flex: none; }

@@ -21,6 +21,11 @@ https://claude.ai/artifact/HgQQeHYcU59NSBDZD98m3C (signed off 1 Oct 2026). Threa
 - Secrets: write-only to Secrets Manager / SSM; never stored in the database, never logged (`deps.scrub`).
 - Timestamps are UTC in the database (`models.UTCDateTime`); the page shows the browser's local time.
 - The CV modules are imported through `gsconsole.cv` (`hub_store`, `hub_queue`, `mod`) with the operator's session.
+- **A screen shows its data instantly (the user's rule, 27 Oct):** one request, answered from ONE database round
+  trip (`services/snapshot.py` is the pattern: every table as a JSON array inside one SELECT); the top level first,
+  the rest on a click; the page paints from this browser's copy (`lib/cache.ts` `useCachedQuery`) and checks with
+  the server in the background; a Refresh button asks again. Count the statements (tests/test_dashboard.py) before
+  calling a screen done.
 
 ## Run / test
 

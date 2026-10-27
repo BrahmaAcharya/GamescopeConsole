@@ -2,12 +2,21 @@
 
 Three shapes (the 5 Oct design): a GAME (footage, copy, calibration, kit colours, its runs), a RUN (marks, cut,
 process, check, review, ship), and a game made before runs existed (the original eight stages, unchanged).
+
+Every overview is computed from a `snapshot.Snapshot` -- the rows of every table it reads, fetched in ONE
+round trip for a whole set of games (27 Oct: the dashboard asked 77 questions for one game with four runs) -- and
+each run's overview is worked out once per snapshot, however many times a game's own overview asks for it.
+`overview(session, game)` keeps the old signature for single-game callers: it loads that game's snapshot (still one
+statement) and computes from it.
 """
 from __future__ import annotations
+
+import datetime as dt
 
 from sqlalchemy.orm import Session
 
 from .. import models
+from . import snapshot as snap_mod
 
 STAGES = [
     ("source", "Footage source"),
@@ -33,7 +42,7 @@ def active_marks(s: Session, game: models.Game) -> list[models.PhaseMark]:
             .order_by(models.PhaseMark.id).all())
 
 
-def marks_complete(marks: list[models.PhaseMark]) -> str | None:
+def marks_complete(marks: list) -> str | None:
     """The camera whose four marks are all set, else None."""
     by: dict[str, set] = {}
     for m in marks:
@@ -99,11 +108,11 @@ def _process_state(units: dict, process_runs: list) -> tuple[str, str]:
     return "todo", "start the fleet"
 
 
-def _verify_state(s: Session, game: models.Game, proc_done: bool) -> tuple[str, str]:
-    """The Verify events stage from the database + the tab's last summary (no hub read here)."""
+def _verify_state(snap: snap_mod.Snapshot, game, proc_done: bool) -> tuple[str, str]:
+    """The Verify events stage from the snapshot + the tab's last summary (a file on the app's disk; no hub read)."""
     if game.role == "sample":
         return "done", "a sample is not verified"
-    vs = s.query(models.EventVerdict).filter_by(game_id=game.id, superseded=False).all()
+    vs = snap.verdicts(game)
     from . import events
     summ = events.summary_of(game.slug) or {}
     n_goals = summ.get("goals")
@@ -123,27 +132,32 @@ def _verify_state(s: Session, game: models.Game, proc_done: bool) -> tuple[str, 
 
 
 def overview(s: Session, game: models.Game) -> dict:
+    """One game's overview (one statement for its snapshot) -- the single-game routes."""
+    snap = snap_mod.load_for(s, game)
+    return overview_of(snap, snap.game(game.id))
+
+
+def overview_of(snap: snap_mod.Snapshot, game: snap_mod.Row) -> dict:
+    """The overview of a game or run of the snapshot; each run's is worked out once per snapshot."""
     if game.role == "game":
-        return _game_overview(s, game)
+        return _game_overview(snap, game)
     if game.role in RUN_ROLES:
-        return _run_overview(s, game)
-    return _legacy_overview(s, game)
+        return _run_overview(snap, game)
+    return _legacy_overview(snap, game)
 
 
-def _game_overview(s: Session, game: models.Game) -> dict:
-    from . import runs as rs
-    children = rs.runs_of(s, game)
+def _game_overview(snap: snap_mod.Snapshot, game) -> dict:
+    children = snap.children(game)
     # a game grouped after its runs were made (the Sep-19 history) holds nothing itself: its runs hold it
-    src = rs.source_of(s, game) or next((x for x in (rs.source_of(s, r) for r in children) if x), None)
-    cal = rs.calibration_of(s, game) or next((x for x in (rs.calibration_of(s, r) for r in children) if x), None)
+    src = snap.source_of(game) or next((x for x in (snap.source_of(r) for r in children) if x), None)
+    cal = snap.calibration_of(game) or next((x for x in (snap.calibration_of(r) for r in children) if x), None)
     imported = game.imported or any(r.imported for r in children)
     st: dict[str, dict] = {}
 
     def put(key, state, what):
         st[key] = {"state": state, "what": what}
 
-    copies = [r for r in s.query(models.Run).filter_by(game_id=game.id, kind="ingest").order_by(models.Run.id)
-              if (r.params or {}).get("mode") == "copy"]
+    copies = [r for r in snap.runs(game) if r.kind == "ingest" and (r.params or {}).get("mode") == "copy"]
     put("source", *_source_state(src, imported, copied=any(r.state == "done" for r in copies)))
     if imported and not copies:
         put("copy", "done", "footage in S3")
@@ -168,15 +182,15 @@ def _game_overview(s: Session, game: models.Game) -> dict:
         put("kits", "todo", "this opponent's kit colours")
     if game.kind == "clip":
         clips = [r for r in children if r.role == "clip"]
-        done = sum(1 for r in clips if _run_overview(s, r)["stages"][2]["state"] == "done")
+        done = sum(1 for r in clips if _run_overview(snap, r)["stages"][2]["state"] == "done")
         put("runs", "done" if clips and done == len(clips) else ("now" if clips else "todo"),
             f"{done} of {len(clips)} clips processed" if clips else "add a clip")
     else:
         samples = [r for r in children if r.role == "sample"]
         full = next((r for r in children if r.role == "full"), None)
-        ok = rs.sample_ok(s, game)
+        ok = snap.sample_ok(game)
         if full:
-            fs = _run_overview(s, full)["stages"][2]
+            fs = _run_overview(snap, full)["stages"][2]
             put("runs", "done" if fs["state"] == "done" else "now", "full game: " + fs["what"])
         elif ok:
             put("runs", "now", "sample OK -- process the rest")
@@ -187,19 +201,27 @@ def _game_overview(s: Session, game: models.Game) -> dict:
             put("runs", "todo", "start with the 5 + 5 sample")
     out = _finish(st, GAME_STAGES)
     out["runs"] = [{"slug": r.slug, "name": r.name, "role": r.role, "verdict": r.verdict,
-                    "stage": _run_overview(s, r)["current"]} for r in children]
+                    "stage": _run_overview(snap, r)["current"]} for r in children]
     return out
 
 
-def _run_overview(s: Session, game: models.Game) -> dict:
+def _run_overview(snap: snap_mod.Snapshot, game) -> dict:
+    """Once per run per snapshot: the game's overview asks for it two or three times."""
+    cache = snap.__dict__.setdefault("_overviews", {})
+    if game.id not in cache:
+        cache[game.id] = _run_overview_build(snap, game)
+    return cache[game.id]
+
+
+def _run_overview_build(snap: snap_mod.Snapshot, game) -> dict:
     from . import check
-    marks = active_marks(s, game)
-    runs = s.query(models.Run).filter_by(game_id=game.id).order_by(models.Run.id).all()
+    marks = snap.marks(game)
+    runs = snap.runs(game)
     ingest = [r for r in runs if r.kind == "ingest"]
     process = [r for r in runs if r.kind in ("process", "rerun")]
-    units = unit_counts(s, game)
-    deliveries = s.query(models.Delivery).filter_by(game_id=game.id).all()
-    marks_n = s.query(models.ReviewMark).filter_by(game_id=game.id, superseded=False).count()
+    units = snap.unit_counts(game)
+    deliveries = snap.deliveries(game)
+    marks_n = snap.review_mark_count(game)
     st: dict[str, dict] = {}
 
     def put(key, state, what):
@@ -215,8 +237,8 @@ def _run_overview(s: Session, game: models.Game) -> dict:
         n = sum(1 for m in marks if m.mark in ("r1s", "r2s"))
         put("marks", "done" if n else "now", f"{n} stretch{'es' if n != 1 else ''}" if n else "mark the stretch")
     last = ingest[-1] if ingest else None
-    if game.plan:
-        put("plan", "done", f"{len(game.plan.get('windows', []))} windows cut")
+    if game.n_windows is not None:
+        put("plan", "done", f"{game.n_windows} windows cut")
     elif game.imported:
         put("plan", "warn", "imported: its plan is not on this machine")
     elif last and last.state == "running":
@@ -226,10 +248,8 @@ def _run_overview(s: Session, game: models.Game) -> dict:
     else:
         put("plan", "todo", "cut after the marks")
     put("process", *_process_state(units, process))
-    wins = s.query(models.Window).filter_by(game_id=game.id, match=game.slug).all()
-    fus = {u.window: u for u in s.query(models.Unit).join(models.Run, models.Run.id == models.Unit.run_id)
-           .filter(models.Unit.game_id == game.id, models.Run.match == game.slug, models.Run.kind == "process",
-                   models.Unit.kind == "fusion")}
+    wins = snap.windows(game)
+    fus = snap.fusion_units(game)
     now = models.now()
     judged = [check.judge_window(w.metrics, getattr(fus.get(w.name), "state", None),
                                  getattr(fus.get(w.name), "ended_at", None), now) for w in wins]
@@ -246,11 +266,11 @@ def _run_overview(s: Session, game: models.Game) -> dict:
         put("check", "todo", "after processing")
     proc_done = st["process"]["state"] == "done"
     put("review", "now" if proc_done else "todo", f"{marks_n} marks" if marks_n else ("queue ready" if proc_done else "after processing"))
-    put("verify", *_verify_state(s, game, proc_done))
+    put("verify", *_verify_state(snap, game, proc_done))
     if game.role == "sample":
         put("ship", "done", "a sample never ships")
     else:
-        halves = sorted({w.get("half", "")[:2] for w in (game.plan or {}).get("windows", []) if w.get("half")})
+        halves = sorted(set(game.plan_halves))
         shipped = {d.half for d in deliveries if d.state == "done"}
         what = "clip" if game.role == "clip" else "halves"
         if halves and set(halves) <= shipped:
@@ -266,16 +286,16 @@ def _run_overview(s: Session, game: models.Game) -> dict:
     return out
 
 
-def _legacy_overview(s: Session, game: models.Game) -> dict:
-    src = s.query(models.Source).filter_by(game_id=game.id, active=True).order_by(models.Source.id.desc()).first()
-    marks = active_marks(s, game)
-    cal = s.query(models.Calibration).filter_by(game_id=game.id, active=True).order_by(models.Calibration.id.desc()).first()
-    runs = s.query(models.Run).filter_by(game_id=game.id).order_by(models.Run.id).all()
+def _legacy_overview(snap: snap_mod.Snapshot, game) -> dict:
+    src = snap.source_of(game)
+    marks = snap.marks(game)
+    cal = snap.calibration_of(game)
+    runs = snap.runs(game)
     ingest = [r for r in runs if r.kind == "ingest"]
     process = [r for r in runs if r.kind in ("process", "rerun")]
-    units = unit_counts(s, game)
-    deliveries = s.query(models.Delivery).filter_by(game_id=game.id).all()
-    marks_n = s.query(models.ReviewMark).filter_by(game_id=game.id, superseded=False).count()
+    units = snap.unit_counts(game)
+    deliveries = snap.deliveries(game)
+    marks_n = snap.review_mark_count(game)
 
     st: dict[str, dict] = {}
 
@@ -287,7 +307,7 @@ def _legacy_overview(s: Session, game: models.Game) -> dict:
                                                             for r in ingest)))
 
     cam = marks_complete(marks)
-    if cam or (imported and game.plan):
+    if cam or (imported and game.n_windows is not None):
         put("marks", "done", f"timed on {cam}" if cam else "from the match config")
     else:
         put("marks", "todo", f"{len({m.mark for m in marks})} of 4 set")
@@ -304,9 +324,8 @@ def _legacy_overview(s: Session, game: models.Game) -> dict:
 
     put("calibration", *_calibration_state(cal, imported))
 
-    if game.plan:
-        w = len(game.plan.get("windows", []))
-        put("plan", "done", f"{w} windows")
+    if game.n_windows is not None:
+        put("plan", "done", f"{game.n_windows} windows")
     else:
         put("plan", "todo", "plan and cut after calibration")
 
@@ -314,9 +333,9 @@ def _legacy_overview(s: Session, game: models.Game) -> dict:
 
     proc_done = st["process"]["state"] == "done"
     put("review", "now" if proc_done else "todo", f"{marks_n} marks" if marks_n else ("queue ready" if proc_done else "after processing"))
-    put("verify", *_verify_state(s, game, proc_done))
+    put("verify", *_verify_state(snap, game, proc_done))
 
-    halves = sorted({w.get("half", "")[:2] for w in (game.plan or {}).get("windows", []) if w.get("half")})
+    halves = sorted(set(game.plan_halves))
     shipped = {d.half for d in deliveries if d.state == "done"}
     if halves and set(halves) <= shipped:
         put("ship", "done", f"{len(shipped)} halves in the app")
@@ -336,3 +355,16 @@ def public_game(g: models.Game) -> dict:
     d["has_plan"] = bool(g.plan)
     d["windows"] = len((g.plan or {}).get("windows", []))
     return d
+
+
+def public_row(g: snap_mod.Row) -> dict:
+    """public_game for a snapshot row: the same keys and values, the plan's window count in place of the plan."""
+    d = {}
+    for c in snap_mod.GAME_COLUMNS:
+        v = getattr(g, c.name, None)
+        if isinstance(v, (dt.datetime, dt.date)):
+            v = v.isoformat()
+        d[c.name] = v
+    d["has_plan"] = g.n_windows is not None
+    d["windows"] = g.n_windows or 0
+    return d                                  # plan_halves stays inside: the page never saw the plan

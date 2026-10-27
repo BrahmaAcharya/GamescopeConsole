@@ -504,3 +504,28 @@ plus one tie-order difference in the untouched Check tab (`order_by(idx)` with e
 Postgres too. THE SUITE NOW RUNS ON POSTGRES ON REQUEST: `CONSOLE_TEST_PG=postgresql://user:pw@127.0.0.1:5433/db`
 gives every test a schema of its own on that server (`t_<id>`, dropped after); unset = SQLite as before. Needs
 `docker compose up -d --build`.
+
+### 27 Oct, dash-1e: THE FIRST LOAD'S COST IS THE COLD CONNECTION, NOT AN INDEX -- THREAD PAUSED (user: "still the first time the dashboard takes a long time. I suspect some indexes are missing on the RDS table"; then "we are good for now")
+Checked, not built. Every index the models declare (ix_*_game_id, ix_game_parent_id, ix_unit_run_id, ix_step_run_unit_id,
+...) is created by the migrations, so RDS has them. The dashboard statement on the scratch Postgres with the Cobham
+history: EXPLAIN ANALYZE execution 2.0 ms, planning 1.6 ms, 7 ms per round trip over five runs, a 29 KB result, 19
+sequential scans and 2 index scans -- the planner's choice on tables of a few hundred rows, where an index is slower.
+More indexes change nothing. The first load pays the COLD CONNECTION CHAIN instead: the pool is empty after a container
+start and drops a connection idle 30 min (`pool_recycle`), a fresh connection to RDS from India is DNS + TCP + TLS +
+SCRAM + startup (about six round trips, roughly 1.5 s), the screen does it twice in a row (`/api/auth/me` on a cold
+connection, then `/api/games` only after it answers), and every request pays one more round trip for `pool_pre_ping`.
+A warm second load is one or two round trips; the first is eight to ten. The user's own measurement, in the window
+where `CONSOLE_DATABASE_URL` is set: psycopg.connect timed against ten `select 1` round trips (connect ms vs ms per
+statement) -- the one-liner is in the session's closing message of 27 Oct.
+PROPOSED, PARKED BY THE USER ("I think we are good for now ... I will start this thread once I see any further
+issues"): (1) warm the pool at startup and keep it with TCP keepalives (`connect_args keepalives=1, keepalives_idle=60,
+keepalives_interval=10`) instead of the 30-min recycle, a heartbeat every minute; (2) the browser fires `/api/games`
+together with `/api/auth/me`, not after it; (3) drop `pool_pre_ping` (one round trip per request) and retry a dropped
+connection once. Expected: about two round trips end to end on the first load instead of ten. Still owed from the
+dash-1 measurement, for the other screens: the 15 s poll re-reads every unit's S3 status of every ACTIVE run (an
+imported sample stays active forever), the Ship tab lists the hub per load, the Fleet page reads AWS every 20 s; the
+game tabs (Process / Check / Ship / Slice / Verify / Players) and Fleet still take the three rules. Optional: pin the
+rest of requirements.txt (dash-1c pinned only boto3 / botocore).
+
+**THE THREAD RESUMES HERE**: read dash-1 .. dash-1e; the next screen or the parked first-load fix, whichever the user
+names. Tests: `python -m pytest backend/tests -q` on SQLite, `CONSOLE_TEST_PG=...` for Postgres (dash-1d).

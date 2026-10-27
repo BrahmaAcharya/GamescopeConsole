@@ -5,7 +5,7 @@ import { useCachedQuery } from "./cache";
 /** The first-launch state (database reachable, migrated, an environment). It changes only on the Setup screen, so
  *  this browser's last answer opens the console at once and the server confirms it in the background. */
 export function useSetup() {
-  return useCachedQuery("setup", "/api/setup", { refetchInterval: false });
+  return useCachedQuery(["setup"], "/api/setup", { refetchInterval: false });
 }
 
 export function useMe() {

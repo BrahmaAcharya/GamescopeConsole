@@ -473,3 +473,13 @@ to show the data instantly").** Noted for later: `pool_pre_ping` costs one extra
 background poll (`sync.tick`, 15 s) reads one S3 status file per unit of every ACTIVE run -- an imported sample whose
 data units never existed (smp: 15 of 17 done) stays active and is re-read every tick; the Ship tab lists the hub
 (one HEAD per object) every 20 s; the Fleet page asks ASG / SQS / S3 every 20 s.
+
+### 27 Oct, dash-1b: THE CACHED QUERY KEEPS THE PAGE'S OWN QUERY KEY (user: "first one itself broke mate" -- the MFA sign-in)
+The MFA refusal the user hit after the rebuild ("MultiFactorAuthentication failed with invalid MFA one time pass code")
+is AWS STS's own answer to the code (wrong, already used, or past its 30 s window); dash-1 touched neither
+`api/auth.py` nor `auth.py` nor the SignIn page, whose form posts the code once behind a `busy` guard. Reading that
+path found a real dash-1 regression though: `useCachedQuery` filed its react-query entry under `["cached", key]`, so
+NewGame / Runs (`invalidateQueries(["games"])`) and Setup (`["setup"]`) no longer refreshed the dashboard or the gate.
+Now the hook takes the page's usual query key (`["games", archived]`, `["setup"]`) and files the browser copy under
+the same name (`gs.cache.games.false`); an old `gs.cache.games.live` entry is an orphan, cleared at sign-out.
+tsc + vite clean, previewed on the scratch console. Needs `docker compose up -d --build`.

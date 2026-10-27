@@ -55,7 +55,7 @@ export default function GamesPage() {
   // One request brings every game with its runs (the server answers it from one database round trip); this
   // browser keeps the answer, so the page paints at once -- after a sign-in too -- and checks with the server in
   // the background. While something is processing it checks every 30 s; otherwise Refresh is the way to ask again.
-  const q = useCachedQuery<any[]>(`games.${archived ? "all" : "live"}`, `/api/games?include_archived=${archived}`,
+  const q = useCachedQuery<any[]>(["games", archived], `/api/games?include_archived=${archived}`,
     { refetchInterval: (query: any) => (processing(query.state.data || []) ? 30000 : false) });
   const nav = useNavigate();
   const all = q.data || [];

@@ -42,12 +42,15 @@ export function clearCaches() {
 }
 
 /** A GET whose last answer is kept in this browser: `data` is there at once (fromCache = not yet confirmed by the
- *  server this time), the server is asked in the background, and `refetch` is the Refresh button. */
-export function useCachedQuery<T = any>(key: string, path: string,
+ *  server this time), the server is asked in the background, and `refetch` is the Refresh button. `queryKey` is the
+ *  page's usual react-query key, so every `invalidateQueries` elsewhere (New game -> ["games"], Setup -> ["setup"])
+ *  keeps refreshing it; the browser copy is filed under the same key. */
+export function useCachedQuery<T = any>(queryKey: readonly unknown[], path: string,
                                         opts: { refetchInterval?: number | false | ((q: any) => number | false); retry?: any } = {}) {
+  const key = queryKey.map(String).join(".");
   const cached = useMemo(() => readCache<T>(key), [key]);
   const q = useQuery<T>({
-    queryKey: ["cached", key],
+    queryKey,
     queryFn: () => get<T>(path),
     initialData: cached ? cached.data : undefined,
     initialDataUpdatedAt: cached ? cached.at : undefined,

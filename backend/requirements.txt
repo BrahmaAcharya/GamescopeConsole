@@ -6,7 +6,8 @@ sqlalchemy>=2.0.30
 alembic>=1.13
 psycopg[binary]>=3.2
 pydantic>=2.7
-boto3>=1.35
+boto3==1.43.106          # PINNED (27 Oct): 1.43.119, pulled by a rebuild, fails STS AssumeRole with an MFA code ("invalid MFA one time pass code") where 1.43.106 signs in; see docs/THREAD.md dash-1c
+botocore==1.43.106
 requests>=2.32
 google-auth>=2.30
 python-multipart>=0.0.9

@@ -483,3 +483,13 @@ NewGame / Runs (`invalidateQueries(["games"])`) and Setup (`["setup"]`) no longe
 Now the hook takes the page's usual query key (`["games", archived]`, `["setup"]`) and files the browser copy under
 the same name (`gs.cache.games.false`); an old `gs.cache.games.live` entry is an orphan, cleared at sign-out.
 tsc + vite clean, previewed on the scratch console. Needs `docker compose up -d --build`.
+
+### 27 Oct, dash-1c: THE REBUILD PULLED A boto3 THAT FAILS THE MFA SIGN-IN -- PINNED (user: "I have been logging with the same device forever. How did it break now?")
+Traced with three probes, no guessing: the container log showed ONE `POST /api/auth/mfa` -> 403 (no double submit); a
+probe INSIDE the container (the console's own settings: profile gamescope-ai-processor, role Gamescope-Ai-Analysis,
+device Brahma-Android; the mounted keys belong to that same user; a real code) failed with AWS's "MultiFactorAuthentication
+failed with invalid MFA one time pass code"; the SAME call from the laptop's venv with the SAME key folder and a fresh
+code SIGNED IN ("assumed until ..."). The one difference: the image, rebuilt today with `boto3>=1.35`, had pulled
+boto3 / botocore 1.43.119 (its clock was right: checked with a local run of the image); the laptop has 1.43.106.
+Pinned `boto3==1.43.106` + `botocore==1.43.106` in backend/requirements.txt (the pair resolves). Lesson: a rebuild is a
+silent upgrade of every open-ended requirement; the sign-in path never changed. Needs `docker compose up -d --build`.

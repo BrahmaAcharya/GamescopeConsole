@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import cv, models
 from ..deps import audit, environment_for, game_by_slug, get_db, require_session
+from ..services import calibration as calsvc
 from ..services import check, journey, runs, snapshot
 
 router = APIRouter(prefix="/api/games", tags=["games"])
@@ -209,8 +210,11 @@ def _display(kits) -> dict:
 def _kits_view(s: Session, g: models.Game) -> dict:
     cal = runs.calibration_of(s, g, ready=True)
     measured = bool(cal and any((f.get("path") or "").replace(chr(92), "/").endswith("calib/kits.json") for f in (cal.files or [])))
+    holder = s.get(models.Game, cal.game_id) if cal else None
+    uploaded = calsvc.uploaded_kits(holder.slug, cal.id) if holder else None
+    shown = g.kits or (uploaded if uploaded and uploaded.get("hue_ranges") else None)
     return {"game": g.slug, "kits": g.kits, "keepers": g.keepers or [], "hash": runs.kits_hash(g.kits, g.keepers or []),
-            "measured_on_calibration": measured, "display": _display(g.kits)}
+            "measured_on_calibration": measured, "uploaded_kits": uploaded, "display": _display(shown)}
 
 
 @router.get("/{slug}/kits")

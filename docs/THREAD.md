@@ -555,3 +555,6 @@ Tests: tests/test_drive_check.py (16, eve2's own log pinned). Preview (dev sign-
 
 **THE THREAD RESUMES HERE**: read dash-1 .. dash-1e; the next screen or the parked first-load fix, whichever the user
 names. Tests: `python -m pytest backend/tests -q` on SQLite, `CONSOLE_TEST_PG=...` for Postgres (dash-1d).
+
+### 2 Nov, kits-1: THE KIT COLOURS TAB SHOWS THE UPLOADED FILE (user on eve2: "the kits.json should be autopopulated, no?")
+The box and table showed only colours saved on the game, so the file every run really used stayed out of sight (eve2's put most of Everton in the referee slot). `_kits_view` now carries `uploaded_kits` (services/calibration.uploaded_kits reads the upload's calib/kits.json; absent or unreadable = None) and draws its colours until the game saves its own. Pins backend/tests/test_kits_prefill.py (4); full suite 198; tsc clean; previewed on a local game with eve2's file: prefilled + note + colours, Save flips the pill to "Set for this opponent". Needs `docker compose up -d --build`.

@@ -28,6 +28,17 @@ def work_dir(slug: str, cal_id: int) -> Path:
     return p
 
 
+def uploaded_kits(slug: str, cal_id: int) -> dict | None:
+    """The kits.json of a calibration's upload: what every run uses until the game sets its own. None when there is
+    none or it cannot be read (a calibration reused from another game keeps its file in the hub only)."""
+    p = config.data_dir() / "games" / slug / "calibration" / str(cal_id) / "calib" / "kits.json"
+    try:
+        d = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
 def safe_rel(rel: str) -> str | None:
     """Keep rig.json and calib/** only; refuse anything that walks out of the folder."""
     rel = rel.replace("\\", "/").lstrip("/")

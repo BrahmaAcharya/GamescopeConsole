@@ -16,7 +16,8 @@ export default function Kits({ game }: { game: any }) {
   const say = useToast();
   useEffect(() => {
     if (!q.data) return;
-    setText(q.data.kits ? JSON.stringify(q.data.kits, null, 2) : "");
+    const shown = q.data.kits || q.data.uploaded_kits;
+    setText(shown ? JSON.stringify(shown, null, 2) : "");
     setKeepers((q.data.keepers || []).join(", "));
   }, [q.data]);
   if (q.isLoading) return <Loading />;
@@ -25,7 +26,7 @@ export default function Kits({ game }: { game: any }) {
   if (text.trim()) {
     try { parsed = JSON.parse(text); } catch (e: any) { parseErr = `not valid JSON: ${e.message}`; }
   }
-  const bands = (parsed || d.kits)?.hue_ranges || {};
+  const bands = (parsed || d.kits || d.uploaded_kits)?.hue_ranges || {};
   async function save(clear = false) {
     setBusy(true); setErr(null);
     try {
@@ -57,6 +58,7 @@ export default function Kits({ game }: { game: any }) {
           <textarea className="textarea mono" style={{ minHeight: 180 }} value={text} onChange={(e) => setText(e.target.value)}
             placeholder={'{\n  "hue_ranges": {\n    "blue": {"hue": [[101, 112]], "sat_min": 90, "display": "#1E6FD9"},\n    "yellow": {"hue": [[0, 30], [160, 180]], "sat_min": 90}\n  }\n}'} />
         </Field>
+        {!d.kits && d.uploaded_kits && <p className="muted small">This is the kits.json from the calibration upload, the one every run uses now. Change it and save to set this game's own.</p>}
         {parseErr && <div className="note bad small">{parseErr}</div>}
         <Field label="Keeper rules" help="Optional. When a keeper reads as an outfield colour's number, e.g. yellow:1:2 (Sep-19: both keepers read as yellow #1). Comma-separated." full>
           <input className="input mono" value={keepers} onChange={(e) => setKeepers(e.target.value)} placeholder="yellow:1:2" />

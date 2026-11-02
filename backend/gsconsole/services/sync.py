@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from .. import cv, db, models
 from ..auth import STORE
-from . import steplog
+from . import sources, steplog
 
 log = logging.getLogger("gsconsole.sync")
 ACTIVE = ("planned", "running")
@@ -241,6 +241,9 @@ def sync_box_run(s: Session, run: models.Run, store, ec2=None) -> dict:
                 or prog.get("copy_done") or prog.get("sample_done") or prog.get("prep_done"))
     if prog.get("failed"):
         run.state, run.error = "failed", prog["failed"]
+        if kind == "ingest" and sources.drive_refused(text):
+            run.error = sources.refusal_words(text)
+            run.params = {**(run.params or {}), "drive_refused": True}
         run.ended_at = run.ended_at or models.now()
     elif finished and (run.kind != "ingest" or prog.get("videos_done") or prog.get("ended") or
                        (run.params or {}).get("no_videos") or prog.get("plan_only_done")):

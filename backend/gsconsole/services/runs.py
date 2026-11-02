@@ -84,6 +84,25 @@ def source_holder(s: Session, g: models.Game) -> models.Game:
     return _holder(s, g, models.Source)
 
 
+def drive_status(s: Session, g: models.Game, env, sess, auth: str = "", folder: str = "") -> dict:
+    """Can the next box reach Drive, as far as the console can tell without reading a secret (sources.drive_check).
+    `auth` + `folder` = a route not connected yet (the Source tab's existing-token form)."""
+    from . import sources
+    row = source_of(s, g)
+    if not auth and (row is None or row.kind != "drive"):
+        return {"state": "none", "steps": []}
+    auth = auth or row.auth
+    h = source_holder(s, g)
+    last = (s.query(models.Run).filter(models.Run.game_id.in_({g.id, h.id}), models.Run.kind.in_(("ingest", "sample")))
+            .order_by(models.Run.id.desc()).first())
+    refused = bool(last and (last.params or {}).get("drive_refused"))
+    return sources.drive_check(auth, written=sources.token_written(sess, env.region) if auth == "legacy_ssm" else None,
+                               refused_at=(last.ended_at or last.started_at) if refused else None,
+                               connected_at=row.created_at if row else None, region=env.region, profile=env.aws_profile,
+                               folder=folder or (row.drive_root_folder_id if row else "") or "",
+                               remote=(row.drive_remote if row else "") or "gdrive", identity=row.identity if row else None)
+
+
 def kits_of(s: Session, g: models.Game) -> tuple[dict | None, list]:
     """This game's kit colours (kits.json) and keeper specs; (None, []) when none were set -- the bundle then keeps
     whatever the calibration carried, exactly as before runs existed."""

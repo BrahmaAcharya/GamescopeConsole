@@ -9,6 +9,7 @@ from .. import models
 from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
 from ..services import calibration as calsvc
 from ..services import boxes, fleet, matchcfg, runs
+from ..services import sources as src
 
 router = APIRouter(tags=["ingest"])
 
@@ -20,6 +21,7 @@ class IngestIn(BaseModel):
     vol_gb: int | None = None
     keep_box: bool = False
     push_code: bool = True
+    drive_anyway: bool = False          # the operator went past the Drive check's stop
 
 
 @router.get("/api/games/{slug}/ingest")
@@ -48,6 +50,10 @@ def start_ingest(slug: str, body: IngestIn, cs=Depends(require_session), s: Sess
         raise HTTPException(409, "plan and cut a run of this game: the sample, the full game or a clip")
     env = environment_for(s, g.environment_id)
     sess = cs.aws(env.region)
+    if body.mode == "copy" and not body.drive_anyway:
+        chk = runs.drive_status(s, g, env, sess)
+        if chk["state"] in src.DRIVE_STOPS:
+            raise HTTPException(409, f"{chk['why']} The steps are on the Copy tab.")
     launch: dict = {}
     try:
         if body.mode == "copy":

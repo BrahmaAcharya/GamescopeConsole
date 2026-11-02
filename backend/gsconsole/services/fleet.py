@@ -49,11 +49,14 @@ def stop_key(env, match: str, iid: str) -> str:
 
 
 def after_bash(env, match: str, label: str, keep: bool) -> str:
-    """The user-data's last lines: done -> power off; failed -> the hold, ended early by the console's stop note."""
+    """The user-data's last lines: done -> power off; failed -> the hold, ended early by the console's stop note.
+    An ingest box's rc 4 = its first source listing failed (a dead Drive token): the log is pushed and there is nothing
+    on the box to look at, so it powers off too -- a hold would only block the next try."""
     if keep:
         return f"echo '{label} box kept running'"
     note = stop_key(env, match, "")
-    return f"""if [ $rc -eq 0 ]; then shutdown -h now; else
+    off = "[ $rc -eq 0 ]" if label == "delivery" else "[ $rc -eq 0 ] || [ $rc -eq 4 ]"
+    return f"""if {off}; then shutdown -h now; else
     shutdown -h +{HOLD_MIN} "{label} failed (rc $rc): box kept {HOLD_MIN} min"
     TOK=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
     IID=$(curl -s -H "X-aws-ec2-metadata-token: $TOK" http://169.254.169.254/latest/meta-data/instance-id)

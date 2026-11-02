@@ -9,6 +9,7 @@ rule: fetch the secret, write it as rclone.conf.
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import json
 import re
@@ -221,3 +222,93 @@ def put_secret(sess, region: str, name: str, value: str, kms_key: str | None, ta
 
 def secret_name(game_slug: str, what: str) -> str:
     return f"gamescope/sources/{game_slug}/{what}"
+
+
+# ── can the next box reach Drive? ───────────────────────────────────────────────────────────────
+# The console never reads a secret (README; tests/test_iam_policy.py), so it cannot ask Google about the token in SSM.
+# What it sees without reading it: when that parameter was last written and what the last box's first listing answered.
+# Our own client's token has never been seen alive past about 7 days (cob 24 Oct, eve2 2 Nov), the life Google gives a
+# Testing app, so an older token stops the Copy BEFORE a box is paid for; a refusal on the box stops it right after.
+LEGACY_PARAM = "/gamescope/rclone-conf"
+TOKEN_DAYS = 7
+DRIVE_STOPS = ("stale", "refused")
+REFUSED_RE = re.compile(r"invalid_grant|Drive listing failed", re.I)
+
+
+def drive_refused(log_text: str) -> bool:
+    """The box stopped at its first Drive listing (cloud/match/ingest_box.sh, exit 4)."""
+    return bool(REFUSED_RE.search(log_text or ""))
+
+
+def refusal_words(log_text: str) -> str:
+    if "invalid_grant" in (log_text or ""):
+        return "Google refused the Drive token at the box's first listing, so the box stopped. The steps are on the Copy tab."
+    return "The box could not list the Drive folder, so it stopped. The steps are on the Copy tab."
+
+
+def token_written(sess, region: str):
+    """When the SSM Drive token was last stored; None when that cannot be seen. Never fails a page."""
+    try:
+        ps = sess.client("ssm", region_name=region).describe_parameters(
+            ParameterFilters=[{"Key": "Name", "Option": "Equals", "Values": [LEGACY_PARAM]}])["Parameters"]
+    except Exception:              # noqa: BLE001 -- no credentials, no permission, no network: unknown, not a stop
+        return None
+    return ps[0].get("LastModifiedDate") if ps else None
+
+
+def drive_steps(auth: str, *, region: str = "", profile: str | None = None, folder: str = "", remote: str = "gdrive",
+                identity: str | None = None) -> list[dict]:
+    """What the operator does, each step {text, code?}: the commands carry this game's folder, region and profile."""
+    if auth == "service_account":
+        return [{"text": f"In Drive, share the match folder with {identity or 'the service account'} as Viewer."},
+                {"text": "Check that the Google Drive API is enabled on the service account's Google Cloud project."},
+                {"text": "Press Check again, then copy."}]
+    if auth == "oauth":
+        return [{"text": "On the Footage tab, choose Change the source, then As the Drive owner, and sign in again."},
+                {"text": "Publish the OAuth consent screen when you can: in Testing, Google expires the token after 7 days."}]
+    tmp = r'"$env:TEMP\gdrive.conf"'
+    return [
+        {"text": "In PowerShell on this laptop. A browser opens: sign in as the Drive owner and accept.",
+         "code": f"rclone config reconnect {remote}:"},
+        {"text": "This should list the camera folders.",
+         "code": f"rclone lsd {remote}:" + (f" --drive-root-folder-id {folder}" if folder else "")},
+        {"text": "Put this one remote in a file. Passed inline, PowerShell strips the token's quotes and the next box dies.",
+         "code": f"rclone config show {remote} | Out-File -Encoding ascii {tmp}"},
+        {"text": "Store it for the boxes.",
+         "code": f"aws ssm put-parameter --region {region or '<region>'} --name {LEGACY_PARAM} --type SecureString "
+                 f"--value {tmp.replace(chr(34) + '$env', chr(34) + 'file://$env')} --overwrite --profile {profile or '<your AWS profile>'}"},
+        {"text": "Delete the file: it holds the token.", "code": f"Remove-Item {tmp}"},
+        {"text": "Press Check again. To stop this coming back: publish the app (Google Auth Platform, Audience) or connect "
+                 "a service account on the Footage tab, when you can."},
+    ]
+
+
+def _utc(d):
+    return d.replace(tzinfo=datetime.timezone.utc) if d is not None and d.tzinfo is None else d
+
+
+def drive_check(auth: str, *, written=None, refused_at=None, connected_at=None, now=None, **step_args) -> dict:
+    """state: ok | unknown (the token's age cannot be seen) | stale (older than a Testing app's token lives) | refused
+    (the last box stopped at its listing and the credential has not changed since). stale and refused stop a Copy."""
+    now, written, refused_at, connected_at = (_utc(now) or datetime.datetime.now(datetime.timezone.utc), _utc(written),
+                                              _utc(refused_at), _utc(connected_at))
+    legacy = auth == "legacy_ssm"
+    out = {"auth": auth, "state": "ok", "title": "", "why": "", "steps": []}
+    if written is not None:
+        out.update(token_written=written.isoformat(), token_days=round((now - written).total_seconds() / 86400, 1))
+    changed = written if legacy else connected_at
+    if refused_at is not None and not (changed is not None and changed > refused_at):
+        out.update(state="refused", title="The box could not reach Google Drive", why={
+            "service_account": "The last box could not list the match folder through this service account, so nothing was copied.",
+            "oauth": "Google refused the Drive owner's token at the last box's first listing, so nothing was copied.",
+        }.get(auth, "Google refused the Drive token at the last box's first listing, so nothing was copied."))
+    elif legacy and written is None:
+        out["state"] = "unknown"
+    elif legacy and out["token_days"] >= TOKEN_DAYS:
+        out.update(state="stale", title="Refresh the Drive token first",
+                   why=f"The token was last stored {int(out['token_days'])} days ago. Google expires it after {TOKEN_DAYS} days "
+                       "while our Google app is in Testing, so a box would stop at its first listing. "
+                       "If the app is published, the token is still good and you can go on anyway.")
+    if out["state"] in DRIVE_STOPS:
+        out["steps"] = drive_steps(auth, **step_args)
+    return out

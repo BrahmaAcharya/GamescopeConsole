@@ -336,7 +336,7 @@ table.t td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .sb-hdl::before { content: ""; position: absolute; top: 0; bottom: 0; left: -7px; right: -7px; }
 .sb-hdl::after { content: ""; position: absolute; left: 4px; top: 30%; bottom: 30%; border-left: 2px solid rgba(255, 255, 255, .85); }
 .sb-hdl:hover, .sb-hdl:focus-visible { background: var(--accent-deep); }
-.sb-cmd .code { padding-right: 84px; }
+.sb-cmd .code, .drive-steps .code { padding-right: 84px; }
 .sb-job { scroll-margin-top: 92px; }
 
 @media (max-width: 1180px) {

@@ -53,6 +53,22 @@ def get_source(slug: str, _=Depends(require_session), s: Session = Depends(get_d
     return {"source": _public(row, s), "history": history}
 
 
+@router.get("/api/games/{slug}/source/drive/check")
+def drive_check(slug: str, auth: str = "", folder: str = "", cs=Depends(require_session), s: Session = Depends(get_db)):
+    """Will the next box reach Drive? state + the operator's steps. Reads no secret: the token's age and the last box."""
+    g = game_by_slug(s, slug)
+    env = environment_for(s, g.environment_id)
+    try:
+        fid = src.folder_id(folder) if folder else ""
+    except ValueError:
+        fid = ""
+    try:
+        sess = cs.aws(env.region)
+    except Exception:              # noqa: BLE001 -- a session with no AWS: the age is unknown, the page still answers
+        sess = None
+    return runs.drive_status(s, g, env, sess, auth=auth, folder=fid)
+
+
 class SaIn(BaseModel):
     folder: str
     key_json: str
@@ -92,7 +108,8 @@ class LegacyIn(BaseModel):
 
 @router.post("/api/games/{slug}/source/drive/legacy")
 def drive_legacy(slug: str, body: LegacyIn, cs=Depends(require_session), s: Session = Depends(get_db)):
-    """Today's Drive token (SSM /gamescope/rclone-conf). The console cannot test it -- it never reads a secret."""
+    """Today's Drive token (SSM /gamescope/rclone-conf). The console cannot test it -- it never reads a secret; the
+    Source and Copy tabs check its age (runs.drive_status)."""
     g = runs.source_holder(s, game_by_slug(s, slug))
     try:
         fid = src.folder_id(body.folder)

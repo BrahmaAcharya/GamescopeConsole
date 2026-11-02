@@ -5,6 +5,7 @@ import { get, post, put } from "../../lib/api";
 import { bytes, dateLong } from "../../lib/format";
 import { Card, Code, CopyButton, ErrorNote, Field, Loading, Pill, useToast } from "../../components/ui";
 import { IBucket, IDrive } from "../../components/icons";
+import { DriveStop, driveStops, useDriveCheck } from "../../components/DriveCheck";
 
 const AUTH_WORD: Record<string, string> = { service_account: "Service account", oauth: "Drive owner's consent", legacy_ssm: "The existing Drive token",
   same_account: "Our own account", role: "The client's read-only role", keys: "Access keys" };
@@ -41,6 +42,7 @@ function Connected({ game, s, onChange }: { game: any; s: any; onChange: () => v
   const nav = useNavigate();
   const [dest, setDest] = useState({ bucket: s.destination_bucket || "", prefix: s.destination_prefix || "", copy_originals: s.copy_originals });
   const [err, setErr] = useState<any>(null);
+  const check = useDriveCheck(game.slug, { enabled: s.kind === "drive" });
   const byCam = useMemo(() => {
     const m: Record<string, any[]> = {};
     for (const f of s.files || []) (m[f.camera] ||= []).push(f);
@@ -52,6 +54,7 @@ function Connected({ game, s, onChange }: { game: any; s: any; onChange: () => v
   }
   return (
     <div className="grid">
+      {driveStops(check.data) && <div className="s12"><DriveStop check={check.data} busy={check.isFetching} onRecheck={() => check.refetch()} /></div>}
       <Card className="s8" title={<>{s.kind === "drive" ? "Google Drive" : "Amazon S3"} <span className="muted" style={{ fontSize: 13 }}>· {AUTH_WORD[s.auth] || s.auth}</span></>}
         hint={s.tested_at ? `tested ${dateLong(s.tested_at)}` : "not tested by the console"}
         right={<><button className="btn quiet sm" onClick={onChange}>Change the source</button>{game.role === "game"
@@ -124,6 +127,8 @@ function DriveForm({ game, onDone }: { game: any; onDone: () => void }) {
   const say = useToast();
   const email = useMemo(() => { try { return JSON.parse(key).client_email as string; } catch { return null; } }, [key]);
   const redirect = `${window.location.origin}/api/oauth/google/callback`;
+  const check = useDriveCheck(game.slug, { auth: "legacy_ssm", folder, enabled: mode === "legacy" });
+  const stopped = mode === "legacy" && driveStops(check.data);
   async function go() {
     setBusy(true); setErr(null);
     try {
@@ -177,13 +182,14 @@ function DriveForm({ game, onDone }: { game: any; onDone: () => void }) {
       )}
       {mode === "legacy" && (
         <>
-          <div className="note warn small">Uses the Drive token already in SSM (<code>/gamescope/rclone-conf</code>). The console never reads a secret, so it cannot test this one or list the files: give the camera folders and chapters below.</div>
+          <div className="note warn small">Uses the Drive token already in SSM (<code>/gamescope/rclone-conf</code>). The console never reads a secret, so it can check only the token's age and cannot list the files: give the camera folders and chapters below.</div>
+          <DriveStop check={check.data} busy={check.isFetching} onRecheck={() => check.refetch()} />
           <Field label="Cameras" help="camera → folder → chapter files, in order"><textarea className="textarea mono" style={{ minHeight: 140 }} value={cams} onChange={(e) => setCams(e.target.value)} /></Field>
         </>
       )}
       <ErrorNote error={err} />
-      <div className="row"><button className="btn" disabled={busy || !folder || (mode === "sa" && !key) || (mode === "oauth" && (!cid || !csec))} onClick={go}>
-        {busy ? "Testing…" : mode === "oauth" ? "Continue to Google" : "Connect and list the files"}</button></div>
+      <div className="row"><button className={stopped ? "btn quiet" : "btn"} disabled={busy || !folder || (mode === "sa" && !key) || (mode === "oauth" && (!cid || !csec))} onClick={go}>
+        {busy ? "Testing…" : mode === "oauth" ? "Continue to Google" : stopped ? "Connect anyway" : "Connect and list the files"}</button></div>
     </div>
   );
 }

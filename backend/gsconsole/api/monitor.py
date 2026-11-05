@@ -56,7 +56,7 @@ def unit_view(u: models.Unit, steps: list[models.StepRun], tm: timing.TimeModel,
     if u.state == "running":
         done_codes = [r["code"] for r in step_rows if r["state"] == "done"]
         remaining = round(tm.remaining(kind, u.itype, frames, done_codes, cur or u.current_step, cur_elapsed), 2)
-    late = bool(cur and cur_elapsed > 1.6 * tm.step(cur, u.itype, frames) + 2)
+    late = u.state == "lost" or bool(cur and cur_elapsed > 1.6 * tm.step(cur, u.itype, frames) + 2)
     return {"id": u.id, "uid": u.uid, "kind": kind, "window": u.window, "camera": u.camera, "state": u.state,
             "itype": u.itype, "market": u.market, "instance_id": u.instance_id, "attempt": u.attempt,
             "started_at": _iso(u.started_at), "ended_at": _iso(u.ended_at), "heartbeat_at": _iso(u.heartbeat_at),
@@ -170,28 +170,52 @@ def unit_log(unit_id: int, lines: int = 400, cs=Depends(require_session), s: Ses
     return {"uid": u.uid, "text": steplog.tail(text, min(lines, 5000)) if text else (u.log_tail or "")}
 
 
+def rerun_of(run: models.Run, u: models.Unit) -> dict | None:
+    """The re-run block of a unit's message, as the pipeline's own enqueue writes it (match_worker enqueue_rerun,
+    maybe_enqueue_fusion, maybe_enqueue_data_rerun). Without it a retried re-run unit IS the original unit, done long ago:
+    the worker drops it and nothing runs, while the page says 'Back on the queue' (eve2s2-33)."""
+    if run.kind != "rerun":
+        return None
+    if u.kind == "data":
+        return {"id": run.id}
+    if u.kind == "fusion" and run.from_step in catalog.CAMERA_STEPS:
+        return {"id": run.id, "from_step": catalog.FUSION_STEPS[0], "cams_rerun": True, "cam_from": run.from_step}
+    return {"id": run.id, "from_step": run.from_step}
+
+
 @router.post("/api/units/{unit_id}/retry")
 def retry_unit(unit_id: int, cs=Depends(require_session), s: Session = Depends(get_db)):
-    """Put a failed or interrupted unit back on its queue (the fleet's own message shape)."""
+    """Put a failed, interrupted or lost unit back on its queue (the fleet's own message shape)."""
     u = s.get(models.Unit, unit_id)
     if not u:
         raise HTTPException(404, "no such unit")
-    if u.state not in ("failed", "interrupted"):
-        raise HTTPException(409, f"the unit is {u.state}; only a failed or interrupted unit is retried")
+    if u.state not in ("failed", "interrupted", "lost"):
+        raise HTTPException(409, f"the unit is {u.state}; only a failed, interrupted or lost unit is retried")
     run = s.get(models.Run, u.run_id)
     g = s.get(models.Game, u.game_id)
     env = s.get(models.Environment, g.environment_id)
     sess = cs.aws(env.region)
+    store = cv.hub_store(env, sess)
+    key = sync.k_unit(run.match, u.uid, "status.json")
+    st = json.loads(store.get_bytes(key) or b"{}")
+    if st.get("state") == "running" and not sync.box_lost(st):
+        raise HTTPException(409, "its box has come back: the unit is running")
     if u.kind == "camera":
         body, qurl = {"match": run.match, "kind": "camera", "window": u.window, "cam": u.camera}, env.queue_camera
     elif u.kind == "fusion":
         body, qurl = {"match": run.match, "kind": "fusion", "window": u.window}, env.queue_fuse
     else:
         mw = cv.mod("match_worker")
-        body, qurl = mw.data_message(cv.hub_store(env, sess), run.match, u.window), env.queue_fuse
+        body, qurl = mw.data_message(store, run.match, u.window), env.queue_fuse
     if not qurl:
         raise HTTPException(409, "the environment has no queue URL -- run the environment check")
+    rr = rerun_of(run, u)
+    if rr:
+        body["rerun"] = rr
     mid = cv.hub_queue(qurl, env, sess).send(body)
+    if st:                     # queued until a box claims it: the next read of the status file must not call it lost again
+        st.update(state="queued", heartbeat="", instance="", updated=models.now().isoformat(timespec="seconds"))
+        store.put_bytes(key, json.dumps(st, indent=1).encode())
     audit(s, cs, "unit.retry", entity="unit", entity_id=u.id, game_id=g.id, details={"uid": u.uid, "message": body, "id": mid})
     u.state = "queued"
     return {"ok": True, "message_id": mid, "body": json.loads(json.dumps(body))}

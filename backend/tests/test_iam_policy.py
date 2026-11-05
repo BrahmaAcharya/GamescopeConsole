@@ -29,6 +29,8 @@ ACTION = {
     "get_public_access_block": "s3:GetBucketPublicAccessBlock",
     "get_bucket_lifecycle_configuration": "s3:GetLifecycleConfiguration",
     "send_message": "sqs:SendMessage", "get_queue_attributes": "sqs:GetQueueAttributes",
+    "receive_message": "sqs:ReceiveMessage", "delete_message": "sqs:DeleteMessage",
+    "change_message_visibility": "sqs:ChangeMessageVisibility",
     "get_queue_url": "sqs:GetQueueUrl",
     "describe_auto_scaling_groups": "autoscaling:DescribeAutoScalingGroups",
     "create_auto_scaling_group": "autoscaling:CreateAutoScalingGroup",
@@ -50,8 +52,8 @@ ACTION = {
 ADMIN_ONLY = {"put_role_policy", "attach_role_policy"}           # the environment check's two fixes
 NO_PERMISSION = {"get_caller_identity", "register_client", "start_device_authorization", "create_token",
                  "get_role_credentials", "get_paginator"}
-# the pipeline's box-side queue calls (never made by the console) and non-AWS helpers with AWS-shaped names
-NOT_CONSOLE = {"receive_message", "change_message_visibility", "delete_message", "delete_object",
+# non-AWS helpers with AWS-shaped names, and a box-side call the console never makes
+NOT_CONSOLE = {"delete_object",
                "create_task", "delete_cookie", "get_current_head", "get_current_revision", "get_ffmpeg_exe"}
 VERBS = re.compile(r"\.((?:describe|get|put|list|create|update|delete|run|terminate|send|attach|assume|generate|head|"
                    r"start|register|upload|download|change|receive|purge|modify|copy|tag)_[a-z0-9_]+)\(")
@@ -110,6 +112,15 @@ def test_policy_shape_and_limits():
     assert len(text) < 32768                                           # Identity Center inline policy limit
     with pytest.raises(ValueError, match="bucket"):
         operator_policy(env_from_worker_aws({"region": "us-east-1"}))
+
+
+def test_the_console_takes_messages_from_the_dead_letter_queue_only():
+    p = operator_policy(env_from_worker_aws(W))
+    takes = {"sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"}
+    for st in p["Statement"]:
+        if takes & set(st["Action"] if isinstance(st["Action"], list) else [st["Action"]]):
+            assert st["Resource"] == "arn:aws:sqs:us-east-1:123456789012:gamescope-dlq"
+    assert {"autoscaling:SetInstanceProtection", "autoscaling:SuspendProcesses"} <= _actions(p)
 
 
 def test_policy_endpoint(signed_in):

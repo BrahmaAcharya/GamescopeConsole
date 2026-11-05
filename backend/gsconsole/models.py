@@ -285,7 +285,7 @@ class Unit(Base):
     kind: Mapped[str] = mapped_column(String(12))                          # camera | fusion | data
     window: Mapped[str | None] = mapped_column("window_name", String(64))
     camera: Mapped[str | None] = mapped_column(String(32))
-    state: Mapped[str] = mapped_column(String(16), default="queued")      # waiting | queued | running | interrupted | failed | done
+    state: Mapped[str] = mapped_column(String(16), default="queued")      # waiting | queued | running | interrupted | lost | failed | done
     attempt: Mapped[int | None] = mapped_column(Integer)
     instance_id: Mapped[str | None] = mapped_column(String(32))
     itype: Mapped[str | None] = mapped_column(String(32))

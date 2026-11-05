@@ -5,6 +5,7 @@ import { clock, hm, mins, money, untilMin } from "../../lib/format";
 import { BarList, BoxesCurve, UnitsChart } from "../../components/charts";
 import { Card, Confirm, Drawer, ErrorNote, Field, Loading, Pill, Stat, useToast } from "../../components/ui";
 import { IRefresh } from "../../components/icons";
+import { DeadLetters } from "../../components/DeadLetters";
 
 export const phaseName = (game: any, h: string) => game?.role === "clip" ? "Clip" : game?.role === "sample"
   ? (h === "h1" ? "Early stretch" : "Late stretch") : (h === "h1" ? "First half" : "Second half");
@@ -26,6 +27,7 @@ export default function Process({ game }: { game: any }) {
   return (
     <div className="stack">
       {p && <Summary p={p} onSync={syncNow} syncing={syncing} />}
+      {p && <DeadLetters match={game.slug} />}
       <Provision game={game} p={p} collapsed={!!p && p.state === "done"} />
       {p ? (
         <>
@@ -37,7 +39,7 @@ export default function Process({ game }: { game: any }) {
                 <div className="eyebrow">Per half</div>
                 {p.data.map((u: any) => (
                   <div key={u.uid} className="spread small" style={{ padding: "4px 6px" }}>
-                    <span className="row"><Pill state={u.state} /> Build the {phaseName(game, u.window).toLowerCase()}'s dataset</span>
+                    <span className="row"><Pill state={u.state} /> Build the {phaseName(game, u.window).toLowerCase()}'s dataset{RETRY_STATES.includes(u.state) && <RetryButton u={u} />}</span>
                     <span className="muted tnum">{u.state === "done" ? (u.zip_key || "").split("/").pop() : u.eta_end ? `ready ${clock(u.eta_end)}` : "after the half's last window"}</span>
                   </div>
                 ))}
@@ -59,7 +61,7 @@ export default function Process({ game }: { game: any }) {
 
 function Summary({ p, onSync, syncing }: { p: any; onSync: () => void; syncing: boolean }) {
   const total = Object.values(p.totals as Record<string, number>).reduce((a, b) => a + b, 0);
-  const done = p.totals.done || 0, run = p.totals.running || 0, bad = (p.totals.failed || 0) + (p.totals.interrupted || 0);
+  const done = p.totals.done || 0, run = p.totals.running || 0, lost = p.totals.lost || 0, bad = (p.totals.failed || 0) + (p.totals.interrupted || 0) + lost;
   const left = p.eta?.finish_at ? untilMin(p.eta.finish_at) : null;
   return (
     <Card title={<>Processing <Pill state={p.state} /></>} hint={p.started_at ? `started ${clock(p.started_at, true)}` : "waiting for boxes"}
@@ -70,13 +72,14 @@ function Summary({ p, onSync, syncing }: { p: any; onSync: () => void; syncing: 
         <Stat v={`${done}/${total}`} k="units done" />
         <Stat v={run} k={`running on ${p.boxes.length} boxes`} />
         <Stat v={p.unit_hours.toFixed(1)} small="h" k="unit-hours so far" />
-        {bad > 0 && <Stat v={<span style={{ color: "var(--bad-ink)" }}>{bad}</span>} k="failed or interrupted" />}
+        {bad > 0 && <Stat v={<span style={{ color: "var(--bad-ink)" }}>{bad}</span>} k="failed, interrupted or lost" />}
       </div>
       <div className="bar" aria-label="progress">
         <i className="ok" style={{ width: `${(100 * done) / Math.max(1, total)}%` }} />
         <i className="run" style={{ width: `${(100 * run) / Math.max(1, total)}%` }} />
         <i className="bad" style={{ width: `${(100 * bad) / Math.max(1, total)}%` }} />
       </div>
+      {lost > 0 && <div className="note warn small">{lost === 1 ? "One unit has" : `${lost} units have`} stopped answering: the box is gone or stuck. A running box picks each one up within 10 minutes; if none is running, start one below. Retry sends it back at once.</div>}
       {p.state !== "done" && p.eta.boxes === 0 && <div className="note warn small">No unit is running. Start the fleet below; the queued units wait for it.</div>}
     </Card>
   );
@@ -111,7 +114,7 @@ function WindowGrid({ p, onPick, game }: { p: any; onPick: (w: any) => void; gam
               <span className="wn">{w.name.replace(/^[a-z0-9]+_/, "")}</span>
               {cams.slice(0, 4).map((c) => <span key={c}>{lane(w.cams.find((x: any) => x.camera === c))}</span>)}
               <span>{lane(w.fusion)}</span>
-              <span className="eta">{w.state === "done" ? <span style={{ color: "var(--good-ink)" }}>done</span> : w.ready_eta ? clock(w.ready_eta) : "—"}</span>
+              <span className="eta">{w.state === "done" ? <span style={{ color: "var(--good-ink)" }}>done</span> : w.state === "lost" ? <span style={{ color: "var(--bad-ink)" }}>lost</span> : w.ready_eta ? clock(w.ready_eta) : "—"}</span>
             </div>
           </div>
         );
@@ -141,17 +144,27 @@ function UnitDrawer({ w, onClose }: { w: any; onClose: () => void }) {
   return (
     <Drawer title={<>Window <span className="mono">{w.name}</span></>} sub={`${w.half} · ${(w.time || []).join(" – ")} · ${w.frames.toLocaleString()} frames`} onClose={onClose}>
       <div className="seg">{units.map((x: any) => <button key={x.uid} className={x.uid === pick ? "on" : ""} onClick={() => setPick(x.uid)}>
-        {x.kind === "camera" ? x.camera.replace("camera_", "Camera ") : "Fusion"} {x.state === "done" ? "✓" : x.state === "running" ? "•" : x.state === "failed" ? "!" : ""}</button>)}</div>
+        {x.kind === "camera" ? x.camera.replace("camera_", "Camera ") : "Fusion"} {x.state === "done" ? "✓" : x.state === "running" ? "•" : ["failed", "lost"].includes(x.state) ? "!" : ""}</button>)}</div>
       {u && <UnitDetail u={u} />}
     </Drawer>
   );
 }
 
-function UnitDetail({ u }: { u: any }) {
-  const [log, setLog] = useState<string | null>(null);
+const RETRY_STATES = ["failed", "interrupted", "lost"];
+
+function RetryButton({ u }: { u: any }) {
   const [busy, setBusy] = useState(false);
   const say = useToast();
   const qc = useQueryClient();
+  return <button className="btn sm" disabled={busy} onClick={async () => {
+    setBusy(true);
+    try { await post(`/api/units/${u.id}/retry`); say("Back on the queue", "ok"); qc.invalidateQueries({ queryKey: ["monitor"] }); } catch (e: any) { say(e.message, "bad"); } finally { setBusy(false); }
+  }}>Retry this unit</button>;
+}
+
+function UnitDetail({ u }: { u: any }) {
+  const [log, setLog] = useState<string | null>(null);
+  const say = useToast();
   useEffect(() => setLog(null), [u.uid]);
   return (
     <div className="stack">
@@ -178,12 +191,10 @@ function UnitDetail({ u }: { u: any }) {
         <dt>Memory peak</dt><dd>{u.peak_mem_gb ? `${u.peak_mem_gb} of ${u.total_mem_gb} GB` : "—"}</dd>
         <dt>Last heartbeat</dt><dd>{u.heartbeat_at ? clock(u.heartbeat_at, true) : "—"}</dd>
       </dl>
+      {u.state === "lost" && <div className="note warn small">No heartbeat since {u.heartbeat_at ? clock(u.heartbeat_at, true) : "the start"}: the box is gone or stuck. The unit's work is saved up to its last checkpoint.</div>}
       <div className="row">
         <button className="btn quiet sm" onClick={async () => { try { setLog((await get(`/api/units/${u.id}/log`)).text); } catch (e: any) { say(e.message, "bad"); } }}>Show the log</button>
-        {["failed", "interrupted"].includes(u.state) && <button className="btn sm" disabled={busy} onClick={async () => {
-          setBusy(true);
-          try { await post(`/api/units/${u.id}/retry`); say("Back on the queue", "ok"); qc.invalidateQueries({ queryKey: ["monitor"] }); } catch (e: any) { say(e.message, "bad"); } finally { setBusy(false); }
-        }}>Retry this unit</button>}
+        {RETRY_STATES.includes(u.state) && <RetryButton u={u} />}
       </div>
       {log != null && <div className="log" style={{ maxHeight: 420 }}>{log || "(empty)"}</div>}
     </div>

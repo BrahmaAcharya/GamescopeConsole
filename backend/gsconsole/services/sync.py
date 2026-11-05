@@ -19,6 +19,19 @@ log = logging.getLogger("gsconsole.sync")
 ACTIVE = ("planned", "running")
 
 
+LOST_AFTER_S = 180   # a box beats every 60 s; the worker's own DUP_S (150 s) calls the owner dead before this
+
+
+def box_lost(st: dict, now=None) -> bool:
+    """THE DEAD BOX (eve2s2-33): a status file says what its box last wrote, and a box that dies writes nothing more, so
+    eve2f's h2aw06 read 'running' 37 minutes after its last heartbeat with no box in the fleet. Running, with a heartbeat
+    older than LOST_AFTER_S, is lost. A status with no heartbeat at all says nothing about its box."""
+    if st.get("state") != "running":
+        return False
+    last = _iso(st.get("heartbeat"))
+    return last is not None and ((now or models.now()) - last).total_seconds() > LOST_AFTER_S
+
+
 def _iso(v):
     if not v:
         return None
@@ -124,7 +137,7 @@ def sync_process(s: Session, game: models.Game, run: models.Run, store, *, marke
             s.flush()
             have[uid] = row
         prev_state, prev_updated = row.state, row.last_synced
-        state = st.get("state")
+        state = "lost" if box_lost(st) else st.get("state")
         if not state:
             deps_done = all(states.get(d) == "done" for d in pu.get("deps", []))
             state = "queued" if (not pu.get("deps") or deps_done) and pu["kind"] == "camera" else \
@@ -164,7 +177,7 @@ def sync_process(s: Session, game: models.Game, run: models.Run, store, *, marke
             if (win.metrics or {}).get("unit") != uid and row.ended_at is not None \
                     and (models.now() - row.ended_at).total_seconds() <= MISSING_GRACE_S:
                 waiting_acc += 1     # the run stays active until the file lands (or the grace runs out)
-        need_log = state == "running" or force_logs or (state in ("done", "failed") and prev_state != state)
+        need_log = state == "running" or force_logs or (state in ("done", "failed", "lost") and prev_state != state)
         if need_log and st:
             text = (store.get_bytes(k_unit(run.match, uid, "log.txt")) or b"").decode("utf-8", "replace")
             if text:

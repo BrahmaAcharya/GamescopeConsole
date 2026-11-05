@@ -5,6 +5,7 @@ with the signed-in operator's credentials; nothing here holds a secret.
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import io
 import json
@@ -231,6 +232,18 @@ def asg_state(env, sess) -> dict:
             "running_on_demand": sum(1 for i in inst if i.get("market") == "on-demand" and i.get("lifecycle") == "InService")}
 
 
+def no_rebalance(asg, env) -> str | None:
+    """A box ending itself unbalances the zones, and AZRebalance then terminates a box elsewhere, busy or not (AWS: "you
+    explicitly terminate ... and then the group becomes unbalanced"). Our boxes are never meant to move. Best effort:
+    a role without the permission keeps the old behaviour and gets a note."""
+    try:
+        asg.suspend_processes(AutoScalingGroupName=env.asg_name, ScalingProcesses=["AZRebalance"])
+        return None
+    except Exception as e:         # noqa: BLE001
+        log.warning("AZRebalance not suspended: %s", e)
+        return f"zone rebalancing is still on: {str(e)[:200]}"
+
+
 def fleet_up(env, sess, boxes: int, types: list[str] | None = None, on_demand_base: int | None = None,
              max_boxes: int | None = None) -> dict:
     max_boxes = max_boxes or env.max_boxes or 48
@@ -254,7 +267,9 @@ def fleet_up(env, sess, boxes: int, types: list[str] | None = None, on_demand_ba
         asg.create_auto_scaling_group(AutoScalingGroupName=env.asg_name, MixedInstancesPolicy=mip, MinSize=0,
                                       MaxSize=max_boxes, DesiredCapacity=boxes, VPCZoneIdentifier=subs,
                                       Tags=[{"Key": "gamescope", "Value": "worker", "PropagateAtLaunch": True}])
-        return {"created": True, "desired": boxes, "types": types, "on_demand_base": base, "zones": notes}
+        note = no_rebalance(asg, env)
+        return {"created": True, "desired": boxes, "types": types, "on_demand_base": base, "zones": notes,
+                **({"note": note} if note else {})}
     reshaped = set(types) != set(cur["types"]) or base != cur["on_demand_base"]
     if reshaped:
         asg.update_auto_scaling_group(AutoScalingGroupName=env.asg_name, MixedInstancesPolicy=mip)
@@ -262,7 +277,9 @@ def fleet_up(env, sess, boxes: int, types: list[str] | None = None, on_demand_ba
             subs, _ = subnets(env, sess, types)
             asg.update_auto_scaling_group(AutoScalingGroupName=env.asg_name, VPCZoneIdentifier=subs)
     asg.update_auto_scaling_group(AutoScalingGroupName=env.asg_name, MaxSize=max_boxes, DesiredCapacity=boxes)
-    return {"created": False, "desired": boxes, "types": types, "on_demand_base": base, "reshaped": reshaped}
+    note = no_rebalance(asg, env)
+    return {"created": False, "desired": boxes, "types": types, "on_demand_base": base, "reshaped": reshaped,
+            **({"note": note} if note else {})}
 
 
 def fleet_scale(env, sess, boxes: int) -> dict:
@@ -285,10 +302,92 @@ def set_on_demand_base(env, sess, base: int) -> None:
 
 def fleet_down(env, sess) -> dict:
     asg = sess.client("autoscaling", region_name=env.region)
-    if not asg.describe_auto_scaling_groups(AutoScalingGroupNames=[env.asg_name])["AutoScalingGroups"]:
+    groups = asg.describe_auto_scaling_groups(AutoScalingGroupNames=[env.asg_name])["AutoScalingGroups"]
+    if not groups:
         return {"desired": 0, "note": "no fleet"}
+    # a box holding a unit protects itself from scale-in (eve2s2-33); Down means now, so the protection goes first and the
+    # boxes end as they always did: SIGTERM, the unit released on a fresh message
+    ids, note = [i["InstanceId"] for i in groups[0].get("Instances", [])], None
+    try:
+        for k in range(0, len(ids), 50):
+            asg.set_instance_protection(InstanceIds=ids[k:k + 50], AutoScalingGroupName=env.asg_name, ProtectedFromScaleIn=False)
+    except Exception as e:         # noqa: BLE001
+        log.warning("scale-in protection not cleared: %s", e)
+        note = f"a box holding a unit finishes it first: {str(e)[:200]}"
     asg.update_auto_scaling_group(AutoScalingGroupName=env.asg_name, MinSize=0, DesiredCapacity=0)
-    return {"desired": 0}
+    return {"desired": 0, **({"note": note} if note else {})}
+
+
+# ── the dead letters (eve2s2-33): what the queues gave up on, shown and sent back ─────
+
+def _dead_row(m: dict) -> dict:
+    try:
+        body = json.loads(m["Body"])
+    except (TypeError, ValueError):
+        body = {}
+    a = m.get("Attributes") or {}
+    sent = int(a["SentTimestamp"]) / 1000 if a.get("SentTimestamp") else None
+    return {"id": m["MessageId"], "body": body if isinstance(body, dict) else {},
+            "sent_at": dt.datetime.fromtimestamp(sent, dt.timezone.utc).isoformat(timespec="seconds") if sent else None}
+
+
+def dead_letters(env, sess, rounds: int = 5) -> list[dict]:
+    """A look at the dead-letter queue that takes nothing: visibility 0 leaves every message where it is. SQS samples, so a
+    few rounds, keyed by id."""
+    if not env.queue_dlq:
+        return []
+    sqs = sess.client("sqs", region_name=env.region)
+    seen: dict[str, dict] = {}
+    for _ in range(rounds):
+        ms = sqs.receive_message(QueueUrl=env.queue_dlq, MaxNumberOfMessages=10, VisibilityTimeout=0, WaitTimeSeconds=0,
+                                 AttributeNames=["All"]).get("Messages") or []
+        if not ms:
+            break
+        for m in ms:
+            seen.setdefault(m["MessageId"], _dead_row(m))
+    return sorted(seen.values(), key=lambda r: r["sent_at"] or "")
+
+
+def _take_dead_letter(sqs, url: str, message_id: str, rounds: int = 10) -> dict:
+    """The one message, held for 30 s; every other one seen on the way goes straight back."""
+    for _ in range(rounds):
+        ms = sqs.receive_message(QueueUrl=url, MaxNumberOfMessages=10, VisibilityTimeout=30, WaitTimeSeconds=0,
+                                 AttributeNames=["All"]).get("Messages") or []
+        hit = None
+        for m in ms:
+            if m["MessageId"] == message_id:
+                hit = m
+            else:
+                sqs.change_message_visibility(QueueUrl=url, ReceiptHandle=m["ReceiptHandle"], VisibilityTimeout=0)
+        if hit:
+            return hit
+        if not ms:
+            break
+    raise ValueError("no such dead letter: it may have been sent back already")
+
+
+def resend_dead_letter(env, sess, message_id: str) -> dict:
+    """Back on its own queue as a fresh message: a full budget of tries. The send comes first, so a failure in between
+    leaves a copy too many, which the worker drops, never a unit with no message."""
+    sqs = sess.client("sqs", region_name=env.region)
+    m = _take_dead_letter(sqs, env.queue_dlq, message_id)
+    body = _dead_row(m)["body"]
+    if not body.get("kind") or not body.get("match"):
+        sqs.change_message_visibility(QueueUrl=env.queue_dlq, ReceiptHandle=m["ReceiptHandle"], VisibilityTimeout=0)
+        raise ValueError("this dead letter is not a unit: discard it")
+    url = env.queue_camera if body["kind"] == "camera" else env.queue_fuse
+    if not url:
+        raise ValueError("the environment has no queue URL for this unit -- run the environment check")
+    body.pop("lost", None)
+    new_id = sqs.send_message(QueueUrl=url, MessageBody=json.dumps(body))["MessageId"]
+    sqs.delete_message(QueueUrl=env.queue_dlq, ReceiptHandle=m["ReceiptHandle"])
+    return {"message_id": new_id, "body": body}
+
+
+def discard_dead_letter(env, sess, message_id: str) -> None:
+    sqs = sess.client("sqs", region_name=env.region)
+    m = _take_dead_letter(sqs, env.queue_dlq, message_id)
+    sqs.delete_message(QueueUrl=env.queue_dlq, ReceiptHandle=m["ReceiptHandle"])
 
 
 def queue_depths(env, sess) -> dict:

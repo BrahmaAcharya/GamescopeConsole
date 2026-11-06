@@ -558,3 +558,15 @@ names. Tests: `python -m pytest backend/tests -q` on SQLite, `CONSOLE_TEST_PG=..
 
 ### 2 Nov, kits-1: THE KIT COLOURS TAB SHOWS THE UPLOADED FILE (user on eve2: "the kits.json should be autopopulated, no?")
 The box and table showed only colours saved on the game, so the file every run really used stayed out of sight (eve2's put most of Everton in the referee slot). `_kits_view` now carries `uploaded_kits` (services/calibration.uploaded_kits reads the upload's calib/kits.json; absent or unreadable = None) and draws its colours until the game saves its own. Pins backend/tests/test_kits_prefill.py (4); full suite 198; tsc clean; previewed on a local game with eve2's file: prefilled + note + colours, Save flips the pill to "Set for this opponent". Needs `docker compose up -d --build`.
+
+### 6 Nov, best-view-1: PREVIEW HANDS THE GAME'S CALIBRATION TO THE RESHIP (CV HANDOFF best-view-1; user: "Yes, build it")
+Every events.csv row now carries `best_viewed_on` (`cam_01` .. `cam_04`), chosen from each camera's picture on the pitch (CV
+`pipeline/best_view.py`, `camera_views.json`). A zip built before it has no such file, and the zip holds no maps, so:
+- **Preview** (`services/events._preview`): `run_calibration` fetches the run's rig bundle (plan.json `rig.key`), unpacks only
+  `calib/camera_*/{homography,homography_corrected,roi,camera_pose}.json` into the job's work folder, passes `views=True` to CV
+  `refresh_needed` (a zip without camera views now reads "lacks events.csv best_viewed_on" and gets a next version) and
+  `calib=` to the reship. No key / not in the hub / unreadable = one note, the zip keeps what it has, never a failed preview.
+- CV's `diff_rows` ignores a column only one version has, so the new column does not show every row red.
+- Older CV checkouts keep working (`_takes`: the keywords go only to a CV that takes them).
+Tests: backend/tests/test_best_view_calib.py (3). CV tests/test_best_view.py 10; the full CV suite 2,869 passed, 2 skipped, 3 failed = the two stale test_preflight asserts (fail on feature too) + test_events_reship's c19 byte-for-byte test, which now drops the new column before comparing (13 of 13 reship tests pass); the Console suite 197 passed, 1 failed = test_events' c19 verdict test, which fails the same way on main with the main CV checkout (the shots rules' added rows, code drift, not this change). NOT MERGED: branch `delivery/best-view`, on the
+user's word; then the container rebuilt.

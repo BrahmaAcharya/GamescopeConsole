@@ -1416,6 +1416,9 @@ def _preview(job: ApplyJob) -> None:
         job.work = root() / "jobs" / job.id
         job.work.mkdir(parents=True, exist_ok=True)
         from .. import db
+        # best-view-1 (CV pipeline/best_view.py): the game's calibration, so a zip without camera views gets
+        # best_viewed_on on every event row (the reship makes the views from its maps + outlines)
+        calib_dir = run_calibration(lambda: slices.job_store(job), job.plans, job.work, job.note)
         order = phases(job.plans)
         todo = list(job.asked)
         new_end = {}                            # phase -> the score its new zip ends on
@@ -1455,7 +1458,7 @@ def _preview(job: ApplyJob) -> None:
             # from before the per-player possession keys -- the next version rebuilds them
             disp = team_display_of(kits)
             with zipfile.ZipFile(zpath) as zf:
-                refresh = list(refresh_needed(er, zf, disp))
+                refresh = list(refresh_needed(er, zf, disp, views=calib_dir is not None))
             if ph in job.asked and not changed and not refresh and (score is None or score == base_start):
                 job.note(f"  {ph}: its newest zip ({hv.name}) carries every verdict -- nothing to apply")
                 continue
@@ -1464,8 +1467,9 @@ def _preview(job: ApplyJob) -> None:
             if refresh:
                 job.note(f"  {hv.name} lacks {', '.join(refresh)}: the next version adds it")
             job.note(f"  {hv.name} + {len(doc['verdicts'])} verdict(s) -> {er.zip_name(clip, ver)}")
+            kw = {"calib": calib_dir} if calib_dir is not None and _takes(er.reship, "calib") else {}
             r = er.reship(zpath, job.work / ph, ver, doc, score_start=score, work=job.work / f"w_{ph}",
-                          python=sys.executable, repo=config.cv_repo(), log=job.log, team_display=disp)
+                          python=sys.executable, repo=config.cv_repo(), log=job.log, team_display=disp, **kw)
             rows = classify(er.diff_rows(r["base_events_csv"], r["events_csv"]), zones)
             end = r["score_end"]
             base_end = (hv.events_meta or {}).get("score_end")
@@ -1519,12 +1523,63 @@ def team_display_of(kits) -> dict | None:
         return None
 
 
-def refresh_needed(er, zf, disp) -> list:
+def _takes(fn, name: str) -> bool:
+    """Does the CV function take this keyword? (an older CV checkout keeps working without it)"""
+    import inspect
+    try:
+        return name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+CALIB_KEEP = ("homography.json", "homography_corrected.json", "roi.json", "camera_pose.json")
+
+
+def run_calibration(store_of, plans: list, work: Path, note) -> Path | None:
+    """best-view-1: the game's calibration for the reship's camera views -- the run's rig bundle (plan.json `rig.key`,
+    calib/** + rig.template.json as the fleet reads it), each camera's map, outline and position unpacked to
+    work/rig/calib; `store_of()` = the hub, asked only when a plan names a bundle. None (said once) when no plan
+    names one or the hub cannot give it: best_viewed_on then stays as the zip has it and Preview counts no change
+    for it. A failed read is said, never a failed preview."""
+    import tarfile
+    key = next(((p.get("rig") or {}).get("key") for p in plans or [] if (p.get("rig") or {}).get("key")), None)
+    if not key:
+        note("  best_viewed_on: no calibration bundle in the plan -- the events keep the cameras the zip has")
+        return None
+    calib = work / "rig" / "calib"
+    tar = work / "rig.tar"
+    try:
+        if not store_of().get_file(key, tar):
+            note(f"  best_viewed_on: {key} is not in the hub -- the events keep the cameras the zip has")
+            return None
+        with tarfile.open(tar) as tf:
+            for m in tf.getmembers():
+                parts = Path(m.name).parts
+                if (m.isfile() and len(parts) == 3 and parts[0] == "calib" and parts[1].startswith("camera_")
+                        and parts[2] in CALIB_KEEP):
+                    dst = calib / parts[1] / parts[2]
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_bytes(tf.extractfile(m).read())
+    except Exception as e:     # noqa: BLE001 -- the hub, the tar: said, never a failed preview
+        note(f"  best_viewed_on: the calibration {key} could not be read ({e}) -- the events keep the cameras the "
+             f"zip has")
+        return None
+    finally:
+        tar.unlink(missing_ok=True)
+    if not calib.is_dir():
+        note(f"  best_viewed_on: {key} holds no camera files -- the events keep the cameras the zip has")
+        return None
+    note(f"  best_viewed_on: camera views from the game's calibration ({Path(key).name})")
+    return calib
+
+
+def refresh_needed(er, zf, disp, views: bool = False) -> list:
     """What a new version changes beyond the verdicts: CV events_reship.refresh_needed (the display colours, the
-    per-player possession keys, stats.json); an older checkout answers missing_current (stats.json alone)."""
+    per-player possession keys, stats.json; with `views` events without best_viewed_on); an older checkout answers
+    missing_current (stats.json alone)."""
     fn = getattr(er, "refresh_needed", None)
     if fn is not None:
-        return list(fn(zf, disp))
+        return list(fn(zf, disp, views=views) if _takes(fn, "views") else fn(zf, disp))
     missing = getattr(er, "missing_current", lambda names: [])
     return list(missing(zf.namelist()))
 

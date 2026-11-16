@@ -171,6 +171,18 @@ New game has two front doors, **Full game** and **Small clip**; the journey is t
   part whose newest zip does not carry every verdict. A laptop verdict file (the confirm page's `events_hitl.json`)
   imports on the tab with its author and time. The clips, crops and close-ups stay on the app's disk.
 
+- **Edge record** (the third front door; CV-TwoCamera's chain, twocam-23): one camera's record from the phone or an
+  NVR -- the boxes, track ids and crops made while it recorded. Footage: the Drive folder that HOLDS the record
+  folder (one file starting with `mosaic`, `proxy.mp4`, `coords.jsonl`; `meta.json` / `run_summary.json` come along;
+  the 4K is left in Drive). Copy: the copy box, unchanged (the record folder is its one "camera"). Whistles: the four
+  marks on `proxy.mp4`. Kit: **Prepare** launches one GPU box (CV-TwoCamera's `cloud/boot.sh`, mode prep, the worker
+  role) that turns the whistles into frames, writes the plan of 5-minute chunks, and groups the tracks of a 5-minute
+  stretch of each half by shirt colour (k-means) with a sheet of each group; give each group its role (team A / B with
+  its colour, keeper, official, other, or leave a mixed group out). Process: N GPU boxes (spot optional) take the kit
+  table, the chunks and each half's link + viewer clip by claim files in the hub; one row per unit with its step and
+  the time left. Clips: 6-hour links and the PowerShell lines that fetch each half's clip; CV-TwoCamera's
+  `viewer/serve.py` opens them. The code pushed to the boxes is the CV-TwoCamera checkout (mounted read-only at
+  `/twocam`, `code/twocam-*.tar` + `code/TWOCAM_CURRENT`); the CV code the chain borrows is the usual `code/CURRENT`.
 - **The Games screen** (the dashboard) is one request answered from one database round trip: every game with
   its runs and their journeys. A game's runs fold under a `+`. The page paints at once from this browser's copy of
   its last answer (after the hourly sign-out too) and checks with the server in the background; **Refresh** asks

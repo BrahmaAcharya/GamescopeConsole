@@ -571,3 +571,19 @@ Every events.csv row now carries `best_viewed_on` (`cam_01` .. `cam_04`), chosen
 Tests: backend/tests/test_best_view_calib.py (3). CV tests/test_best_view.py 10; the full CV suite 2,869 passed, 2 skipped, 3 failed = the two stale test_preflight asserts (fail on feature too) + test_events_reship's c19 byte-for-byte test, which now drops the new column before comparing (13 of 13 reship tests pass); the Console suite 197 passed, 1 failed = test_events' c19 verdict test, which fails the same way on main with the main CV checkout (the shots rules' added rows, code drift, not this change). MERGED into main on the user's word (f414cc8; CV f0de2d9), not
 pushed. NEXT, the user's: rebuild the container (it imports CV in-process), then eve2f Verify -> Preview -> Apply = v7, Ship.
 Checked on the real v6 with the merged code: every v6 column comes back identical, plus the column.
+
+## EDGE RECORD (16 Nov 2026; built from the CV-TwoCamera cloud thread, twocam-23 there)
+
+The user's design (CV-TwoCamera HANDOFF twocam-19 .. -23): a one-camera record from the phone or an NVR, its GPU work
+on CV-TwoCamera's own worker (`cloud/edge_worker.py` there: boxes take units by claim files in the hub, no SQS, no IAM
+change), the Console launching the boxes. A game of kind `edge`, role `edge`: Footage (the folder that holds the record
+folder; `services/edge.inventory`) -> Copy (the copy box unchanged) -> Whistles (on proxy.mp4) -> Kit (Prepare: one
+box, mode prep -> the plan + the k-means kit groups + their sheet; the labels -> `<m>/edge/kit_labels.json`) ->
+Process (N boxes, mode process: kit fit, chunks, links) -> Clips (presigned links + a PowerShell script).
+Files: `services/edge.py`, `api/edge.py`, `pages/game/EdgeKit.tsx`, `pages/game/EdgeProcess.tsx`; small hooks in
+games (kind edge), sources (the edge inventory; the legacy route checks the record files), sync (run kinds edge_prep /
+edge_proc), journey (`_edge_overview` from the snapshot; runs now carry progress units / done), fleet (`_run_instance`
+profile + spot market, defaults unchanged), config (`twocam_repo`, the `/twocam` mount + git safe.directory), NewGame,
+Game, Source. Tests: `tests/test_edge.py` 6 (the inventory, the job, the labels, the worker's own unit list, the whole
+journey on moto); the suite 206 passed (+ the c19 events test that fails without these changes too). Looked at in the
+dev preview (seeded SQLite): the journey, Kit, Process, the unit drawer. NOT run against AWS.

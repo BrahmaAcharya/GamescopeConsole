@@ -214,3 +214,44 @@ def test_not_an_edge_record(signed_in):
     c = signed_in
     c.post("/api/games", json={"slug": "full1", "name": "A full game", "kind": "full"})
     assert c.get("/api/games/full1/edge").status_code == 409
+
+
+@mock_aws
+def test_a_box_that_left_before_its_unit_fails_the_run_with_its_boot_log(signed_in):
+    """the first real Prepare (16 Nov): the box failed its self-test (no ViTPose weights on the image), shut down
+    before any status, and the run sat at 'running' with no steps"""
+    if config.twocam_repo() is None:
+        pytest.skip("no CV-TwoCamera checkout")
+    from gsconsole import db, models
+    from gsconsole.services import sync
+    c = signed_in
+    ec2, s3, image = _aws()
+    with db.session() as s:
+        env = s.query(models.Environment).first()
+        env.image_id, env.worker_role, env.region, env.store_prefix = image, "gamescope-worker", "us-east-1", "matches"
+        env.security_group = "gamescope-ssh"
+    c.post("/api/games", json={"slug": "cob14", "name": "Cobham 14 Nov", "kind": "edge"})
+    c.post("/api/games/cob14/source/drive/legacy", json={"folder": "1AbCdEfGhIjK", "cams": {"camera_01": {
+        "dir": "m_20261114_135842", "chapters": ["mosaic.mp4", "proxy.mp4", "coords.jsonl"]}}})
+    c.put("/api/games/cob14/marks", json={"camera": "camera_01", "marks": {
+        "ko1": {"chapter": "proxy.mp4", "time": "04:00"}, "ht": {"chapter": "proxy.mp4", "time": "51:36"},
+        "ko2": {"chapter": "proxy.mp4", "time": "1:05:10"}, "ft": {"chapter": "proxy.mp4", "time": "1:55:00"}}})
+    with db.session() as s:
+        g = s.query(models.Game).filter_by(slug="cob14").one()
+        s.add(models.Run(game_id=g.id, kind="ingest", match="cob14", state="done", params={"mode": "copy"}))
+    r = c.post("/api/games/cob14/edge/prepare", json={"push_code": False})
+    assert r.status_code == 200, r.text
+    iid = r.json()["instances"][0]
+    sess = boto3.Session(region_name="us-east-1")
+    with db.session() as s:                                      # the box is up: nothing is wrong yet
+        sync.sync_game(s, s.query(models.Game).filter_by(slug="cob14").one(), sess)
+    assert c.get("/api/games/cob14/edge").json()["prep"]["state"] == "running"
+    ec2.terminate_instances(InstanceIds=[iid])
+    _put(s3, f"cob14/boxes/{iid}.log", "[edge-boot 17:26:58] 6 the worker\n[worker] SELFTEST FAILED -- this box takes no "
+                                       "unit:\n  /home/ubuntu/jersey-number-pipeline/models/vitpose-h.pth missing\n")
+    with db.session() as s:
+        sync.sync_game(s, s.query(models.Game).filter_by(slug="cob14").one(), sess)
+    p = c.get("/api/games/cob14/edge").json()["prep"]
+    assert p["state"] == "failed" and "boot log is below" in p["error"]
+    assert "vitpose-h.pth missing" in p["progress"]["boot_log"]
+    assert c.post("/api/games/cob14/edge/prepare", json={"push_code": False}).status_code == 200    # try again

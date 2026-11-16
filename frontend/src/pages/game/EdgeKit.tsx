@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post, put } from "../../lib/api";
-import { Card, ErrorNote, Field, Loading, Pill, useToast } from "../../components/ui";
+import { Card, Code, ErrorNote, Field, Loading, Pill, useToast } from "../../components/ui";
 
 // An edge record's Kit tab (CV-TwoCamera twocam-23): one PREPARE box makes the plan from the whistles and groups the
 // tracks of a 5-minute stretch of each half by shirt colour (k-means); here each group gets its role.
@@ -52,7 +52,9 @@ export default function EdgeKit({ game }: { game: any }) {
         right={prep ? <Pill state={prep.state}>{prep.state}</Pill> : null}>
         {!e.copied && <p className="muted">Copy the record to S3 first (the Copy tab).</p>}
         {e.copied && !e.marks_ok && <p className="muted">Set the four whistles first (the Whistles tab, on proxy.mp4).</p>}
-        {prep && <div className="small muted">Box {(prep.instances || []).join(", ") || "—"} · {prep.itype}{prep.error ? ` · ${prep.error}` : ""}</div>}
+        {prep && <div className="small muted">Box {(prep.instances || []).join(", ") || "—"} · {prep.itype}</div>}
+        {prep?.error && <div className={`note ${prep.state === "failed" ? "bad" : "warn"} small`}>{prep.error}</div>}
+        {prep?.progress?.boot_log && <Code text={prep.progress.boot_log} />}
         {unit && <StepList steps={unit.steps} />}
         {e.plan && <p className="small">{e.plan.halves.map((h: any) => `${h.name}: frames ${h.window[0]}–${h.window[1]}, ${h.chunks} chunks`).join(" · ")}</p>}
         <div className="row" style={{ gap: 8, alignItems: "end" }}>

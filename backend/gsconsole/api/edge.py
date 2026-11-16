@@ -181,10 +181,13 @@ def process(slug: str, body: LaunchIn, cs=Depends(require_session), s: Session =
         raise HTTPException(409, "prepare first (the Kit tab): the plan and the kit groups")
     if not (isinstance(g.kits, dict) and "groups" in g.kits):
         raise HTTPException(409, "label the kit groups first (the Kit tab)")
-    live = next((r for r in _runs(s, g, "edge_proc") if r.state in ("planned", "running")), None)
+    live = next((r for r in _runs(s, g, "edge_proc") if r.state in ("planned", "running", "failed")), None)
+    if live is not None and live.state == "failed":
+        live.state = "running"                  # more boxes for a process whose boxes all left: it carries on
     r = _launch(s, cs, g, "process", body)
     if live:
         live.params = {**(live.params or {}), "instances": [*(live.params or {}).get("instances", []), *r["instances"]]}
+        live.error = None
         run = live
     else:
         run = models.Run(game_id=g.id, kind="edge_proc", match=g.slug, label="Process: the chunks and the halves",

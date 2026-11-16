@@ -52,6 +52,8 @@ export default function EdgeProcess({ game }: { game: any }) {
           <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={spot} onChange={(x) => setSpot(x.target.checked)} /> spot (cheaper; a reclaimed box's chunk is taken by another)</label>
           <button className="btn" disabled={!ready || busy || p?.state === "done"} onClick={launch}>{p && p.state === "running" ? "Add boxes" : "Start"}</button>
         </div>
+        {p?.error && <div className={`note ${p.state === "failed" ? "bad" : "warn"} small`}>{p.error}</div>}
+        {pr.boot_log && <Code text={pr.boot_log} />}
         {err && <ErrorNote error={err} />}
       </Card>
       {units.length > 0 && (

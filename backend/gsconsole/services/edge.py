@@ -214,8 +214,29 @@ def _ts(v):
     return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
 
 
-def sync_edge(s: Session, game, run, store, *, force_logs: bool = False) -> dict:
-    """one edge run (kind edge_prep | edge_proc) from the hub: its units' status / log -> Unit + StepRun rows"""
+GONE = ("shutting-down", "terminated", "stopping", "stopped")
+
+
+def box_states(ec2, ids: list) -> dict:
+    """instance id -> EC2 state; {} when they cannot be read (no client, no permission): unknown is never 'gone'"""
+    if not ec2 or not ids:
+        return {}
+    try:
+        res = ec2.describe_instances(InstanceIds=list(ids)).get("Reservations", [])
+    except Exception:              # noqa: BLE001
+        return {}
+    return {i["InstanceId"]: i["State"]["Name"] for r in res for i in r.get("Instances", [])}
+
+
+def boot_log_tail(store, m: str, iid: str, n: int = 30) -> str | None:
+    b = store.get_bytes(f"{m}/boxes/{iid}.log")
+    return "\n".join(b.decode("utf-8", "replace").splitlines()[-n:]) if b else None
+
+
+def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=None) -> dict:
+    """one edge run (kind edge_prep | edge_proc) from the hub: its units' status / log -> Unit + StepRun rows. When
+    every box of the run is gone (EC2) and the work is not done, the run says so with the last box's boot log (a box
+    that fails its self-test leaves before writing any status: cloud/boot.sh puts its log in <m>/boxes/<id>.log)."""
     from .sync import _upsert_steps
     m, mode = run.match, ("prep" if run.kind == "edge_prep" else "process")
     plan = _json(store, f"{m}/edge/plan.json")
@@ -259,6 +280,23 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False) -> dict
             steps_now[u["uid"]] = row.current_step
     n = len(us)
     run.progress = {"units": n, **counts, "steps": steps_now, "plan": bool(plan)}
+    ids = list((run.params or {}).get("instances") or [])
+    states = box_states(ec2, ids) if not (n and counts["done"] == n) else {}
+    if ids and states and all(states.get(i) in GONE for i in ids):
+        run.progress["boxes_gone"] = True
+        log = next((t for t in (boot_log_tail(store, m, i) for i in reversed(ids)) if t), None)
+        if log:
+            run.progress["boot_log"] = log
+        if mode == "prep" or not counts["done"]:
+            run.state = "failed"
+            run.ended_at = run.ended_at or models.now()
+            run.error = ("the box shut down before its work was done" if mode == "prep" else
+                         "every box shut down before any unit was done") + \
+                (" -- its boot log is below" if log else f" -- no boot log in {m}/boxes/ (it died before writing one)")
+        else:
+            run.error = f"no box is at work: {n - counts['done']} unit(s) left -- add boxes"
+        run.last_synced = models.now()
+        return run.progress
     if n and counts["done"] == n:
         run.state = "done"
         run.ended_at = run.ended_at or models.now()

@@ -186,8 +186,13 @@ def test_the_journey_through_the_api(signed_in):
                                                     "started": "2026-11-16T10:00:00+00:00",
                                                     "ended": "2026-11-16T10:50:00+00:00", "instance": "i-2"})
         _put(s3, f"c14e/units/{uid}/done.json", {})
+    import datetime as dt
+    fresh = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     _put(s3, "c14e/units/edge/h1/c02/status.json", {"state": "running", "claim": 1, "step": "STEP e6 [gpu] back views",
-                                                     "heartbeat": "2026-11-16T10:40:00+00:00", "instance": "i-3"})
+                                                     "heartbeat": fresh, "instance": "i-3"})
+    # a unit whose box was killed: its status still says running, its heartbeat stopped long ago -> lost
+    _put(s3, "c14e/units/edge/h2/c01/status.json", {"state": "running", "claim": 2, "step": "STEP e6 [gpu] back views",
+                                                     "heartbeat": "2026-11-16T10:00:00+00:00", "instance": "i-dead"})
     _put(s3, "c14e/units/edge/h1/c02/log.txt", "[2026-11-16 10:00:00] STEP e6 [gpu] back views + reads\n")
     with db.session() as s:
         g = s.query(models.Game).filter_by(slug="c14e").one()
@@ -196,6 +201,7 @@ def test_the_journey_through_the_api(signed_in):
     by = {u["uid"]: u for u in e["units"]}
     assert list(by) == ["kit", "edge/h1/c01", "edge/h1/c02", "edge/h2/c01", "link/h1", "link/h2"]
     assert by["edge/h1/c02"]["state"] == "running" and by["edge/h1/c02"]["step"] == "e6"
+    assert by["edge/h2/c01"]["state"] == "lost" and e["process"]["progress"]["lost"] == 1
     assert by["edge/h1/c02"]["step_name"] == "Back views + shirt reads" and by["edge/h1/c01"]["minutes"] == 50.0
     assert e["process"]["progress"]["done"] == 2 and e["time_left_min"] == 200.0          # 50 min x 4 left / 1 box
     g = c.get("/api/games/c14e").json()

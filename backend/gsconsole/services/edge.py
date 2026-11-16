@@ -51,6 +51,7 @@ STEPS = {          # code -> (name, gpu?)
     "k1": ("Fit the kit table", False), "ku": ("Upload the kit table", False), "l0": ("Fetch the chunks", False),
     "l1": ("Link the chunks", False), "l2": ("The viewer clip", False), "lu": ("Upload the clip", False)}
 PRESIGN_S = 6 * 3600
+STALE_S = 600                   # the worker's: a claim whose heartbeat is older than this is free
 
 
 def is_edge(g) -> bool:
@@ -244,7 +245,8 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
         game.plan = plan
     us = units_of(plan, mode)
     rows = {u.uid: u for u in s.query(models.Unit).filter_by(run_id=run.id)}
-    counts = {"done": 0, "running": 0, "failed": 0, "parked": 0, "waiting": 0}
+    counts = {"done": 0, "running": 0, "lost": 0, "failed": 0, "parked": 0, "waiting": 0}
+    parked = []
     steps_now = {}
     for u in us:
         row = rows.get(u["uid"])
@@ -256,7 +258,12 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
         st = _json(store, f"{m}/units/{u['uid']}/status.json") or {}
         done = store.exists(f"{m}/units/{u['uid']}/done.json")
         state = "done" if done else (st.get("state") or "waiting")
-        fails = len(store.list(f"{m}/units/{u['uid']}/failed/")) if state == "failed" else 0
+        hb = _ts(st.get("heartbeat"))
+        if state == "running" and hb is not None and (models.now() - hb).total_seconds() > STALE_S:
+            state = "lost"           # its box stopped beating (killed, reclaimed): free for the next box after 10 min
+        # failed tries under the unit's current code (the worker's own count: a fix pushed with new boxes starts afresh)
+        fails = sum(1 for k in store.list(f"{m}/units/{u['uid']}/failed/")
+                    if ((_json(store, k) or {}).get("code") or "") == (st.get("code") or "")) if state == "failed" else 0
         changed = state != row.state
         row.state = state
         row.attempt = st.get("attempt")
@@ -276,12 +283,17 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
         row.last_synced = models.now()
         counts[("parked" if fails >= 3 else "failed") if state == "failed" else
                state if state in counts else "waiting"] += 1
+        if state == "failed" and fails >= 3:
+            parked.append(u["uid"])
         if state == "running":
             steps_now[u["uid"]] = row.current_step
     n = len(us)
     run.progress = {"units": n, **counts, "steps": steps_now, "plan": bool(plan)}
     ids = list((run.params or {}).get("instances") or [])
     states = box_states(ec2, ids) if not (n and counts["done"] == n) else {}
+    if states:
+        run.progress["boxes_up"] = sum(1 for i in ids if states.get(i) in ("pending", "running"))
+    run.error = None
     if ids and states and all(states.get(i) in GONE for i in ids):
         run.progress["boxes_gone"] = True
         log = next((t for t in (boot_log_tail(store, m, i) for i in reversed(ids)) if t), None)
@@ -300,10 +312,12 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
     if n and counts["done"] == n:
         run.state = "done"
         run.ended_at = run.ended_at or models.now()
-    elif counts["parked"]:
-        run.state, run.error = "failed", f"{counts['parked']} unit(s) failed three times"
-    elif counts["running"] or counts["done"]:
-        run.state = "running"
+    else:
+        if counts["parked"]:              # a unit set aside: the others carry on, the run with them (twocam-26)
+            run.error = (f"{', '.join(parked)} failed three times -- its row says why; boxes with new code take it "
+                         "again")
+        if counts["running"] or counts["done"] or counts["lost"] or counts["parked"]:
+            run.state = "running"
     run.last_synced = models.now()
     return run.progress
 

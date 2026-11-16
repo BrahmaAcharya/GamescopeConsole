@@ -40,9 +40,9 @@ export default function EdgeProcess({ game }: { game: any }) {
         {p && (
           <div className="row" style={{ gap: 24 }}>
             <Stat v={`${pr.done ?? 0} / ${pr.units ?? "?"}`} k="units done" />
-            <Stat v={pr.running ?? 0} k="at work" />
+            <Stat v={pr.running ?? 0} k="at work" small={pr.lost ? `${pr.lost} lost, waiting for a box` : undefined} />
             <Stat v={e.time_left_min != null ? `${Math.round(e.time_left_min)} min` : "—"} k="time left" small="estimated from the chunks done" />
-            <Stat v={(p.instances || []).length} k="boxes launched" small={p.spot ? "spot" : "on-demand"} />
+            <Stat v={pr.boxes_up ?? "—"} k="boxes up" small={`${(p.instances || []).length} launched in all · ${p.spot ? "spot" : "on-demand"}`} />
           </div>
         )}
         <div className="row" style={{ gap: 8, alignItems: "end" }}>
@@ -50,7 +50,7 @@ export default function EdgeProcess({ game }: { game: any }) {
           <Field label="Box type"><select className="input" value={itype} onChange={(x) => setItype(x.target.value)}>
             {(e.types?.process || []).map((t: string) => <option key={t} value={t}>{t}</option>)}</select></Field>
           <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={spot} onChange={(x) => setSpot(x.target.checked)} /> spot (cheaper; a reclaimed box's chunk is taken by another)</label>
-          <button className="btn" disabled={!ready || busy || p?.state === "done"} onClick={launch}>{p && p.state === "running" ? "Add boxes" : "Start"}</button>
+          <button className="btn" disabled={!ready || busy || p?.state === "done"} onClick={launch}>{p ? "Add boxes" : "Start"}</button>
         </div>
         {p?.error && <div className={`note ${p.state === "failed" ? "bad" : "warn"} small`}>{p.error}</div>}
         {pr.boot_log && <Code text={pr.boot_log} />}
@@ -63,7 +63,7 @@ export default function EdgeProcess({ game }: { game: any }) {
             <tbody>{units.map((u: any) => (
               <tr key={u.uid} onClick={() => setOpen(u)} style={{ cursor: "pointer" }}>
                 <td className="mono">{u.uid}</td>
-                <td><Pill state={u.state}>{u.state}{u.attempt > 1 ? ` · try ${u.attempt}` : ""}</Pill></td>
+                <td><Pill state={u.state === "lost" ? "warn" : u.state}>{u.state === "lost" ? "lost · waiting for a box" : u.state}{u.attempt > 1 ? ` · try ${u.attempt}` : ""}</Pill></td>
                 <td>{u.state === "running" ? u.step_name : <span className="muted">—</span>}</td>
                 <td>{u.minutes ?? "—"}</td>
                 <td className="mono small">{u.instance || "—"}</td>

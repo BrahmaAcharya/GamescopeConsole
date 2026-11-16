@@ -9,6 +9,7 @@ import datetime as dt
 import json
 import logging
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from .. import cv, db, models
@@ -17,6 +18,13 @@ from . import sources, steplog
 
 log = logging.getLogger("gsconsole.sync")
 ACTIVE = ("planned", "running")
+
+
+def _live():
+    """the runs the sync reads: planned or running -- and an edge process run marked failed with no end time (twocam-26:
+    one unit set aside used to fail the whole run while its boxes worked on; its next sync sets it running again)"""
+    return or_(models.Run.state.in_(ACTIVE),
+               and_(models.Run.kind == "edge_proc", models.Run.state == "failed", models.Run.ended_at.is_(None)))
 
 
 def _iso(v):
@@ -279,7 +287,7 @@ def sync_game(s: Session, game: models.Game, sess, *, force_logs: bool = False) 
     store = cv.hub_store(env, sess)
     ec2 = sess.client("ec2", region_name=env.region)
     out = {}
-    runs = s.query(models.Run).filter(models.Run.game_id == game.id, models.Run.state.in_(ACTIVE)).all()
+    runs = s.query(models.Run).filter(models.Run.game_id == game.id, _live()).all()
     for run in runs:
         if run.kind in ("process", "rerun"):
             ids = [u.instance_id for u in s.query(models.Unit).filter_by(run_id=run.id, state="running")]
@@ -353,7 +361,7 @@ def tick():
         return
     with db.session() as s:
         games = (s.query(models.Game).join(models.Run, models.Run.game_id == models.Game.id)
-                 .filter(models.Run.state.in_(ACTIVE)).distinct().all())
+                 .filter(_live()).distinct().all())
         envs = set()
         for g in games:
             try:

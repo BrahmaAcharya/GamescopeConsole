@@ -261,3 +261,19 @@ def test_a_box_that_left_before_its_unit_fails_the_run_with_its_boot_log(signed_
     assert p["state"] == "failed" and "boot log is below" in p["error"]
     assert "vitpose-h.pth missing" in p["progress"]["boot_log"]
     assert c.post("/api/games/cob14/edge/prepare", json={"push_code": False}).status_code == 200    # try again
+
+
+def test_a_process_run_failed_by_one_parked_unit_is_read_again(tmp_db):
+    """the old rule failed the whole run when one unit failed three times (no end time) -- the sync stopped reading it
+    while its boxes worked on; it is read again and set running"""
+    from gsconsole import db, models
+    from gsconsole.services import sync
+    with db.session() as s:
+        g = models.Game(slug="cob14", name="c", kind="edge", role="edge")
+        s.add(g)
+        s.flush()
+        s.add(models.Run(game_id=g.id, kind="edge_proc", match="cob14", state="failed", error="1 unit(s) failed three times"))
+        s.add(models.Run(game_id=g.id, kind="edge_prep", match="cob14", state="failed", ended_at=models.now()))
+        s.flush()
+        live = s.query(models.Run).filter(sync._live()).all()
+        assert [r.kind for r in live] == ["edge_proc"]

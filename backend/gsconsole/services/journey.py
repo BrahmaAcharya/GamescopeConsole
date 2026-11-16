@@ -143,7 +143,63 @@ def overview_of(snap: snap_mod.Snapshot, game: snap_mod.Row) -> dict:
         return _game_overview(snap, game)
     if game.role in RUN_ROLES:
         return _run_overview(snap, game)
+    if game.role == "edge":
+        return _edge_overview(snap, game)
     return _legacy_overview(snap, game)
+
+
+def _edge_overview(snap: snap_mod.Snapshot, game) -> dict:
+    """An edge record (CV-TwoCamera, services/edge.py): footage, copy, whistles, kit, process, clips -- from the
+    snapshot's rows only (the runs carry an edge run's unit counts)."""
+    from .edge import STAGES
+    src = snap.source_of(game)
+    rs = snap.runs(game)
+    copies = [r for r in rs if r.kind == "ingest" and (r.params or {}).get("mode") == "copy"]
+    preps = [r for r in rs if r.kind == "edge_prep"]
+    procs = [r for r in rs if r.kind == "edge_proc"]
+    whistles = {m.mark for m in snap.marks(game) if m.mark in MARKS}
+    labelled = isinstance(game.kits, dict) and bool(game.kits.get("groups"))
+    st: dict[str, dict] = {}
+
+    def put(key, state, what):
+        st[key] = {"state": state, "what": what}
+
+    copied = bool(copies) and copies[-1].state == "done"
+    put("source", *_source_state(src, game.imported, copied=copied))
+    if copied:
+        put("copy", "done", "the record is in S3")
+    elif copies and copies[-1].state == "running":
+        put("copy", "now", (copies[-1].progress or {}).get("stage_name") or "copying")
+    elif copies and copies[-1].state == "failed":
+        put("copy", "warn", "the copy failed -- see the log")
+    else:
+        put("copy", "todo", "copy the record to S3")
+    put("marks", "done" if len(whistles) == 4 else ("now" if copied else "todo"),
+        "the four whistles" if len(whistles) == 4 else f"{len(whistles)} of 4 whistles")
+    p = preps[-1] if preps else None
+    if p and p.state == "done":
+        put("kit", "done" if labelled else "now", "the kit groups labelled" if labelled else "label the kit groups")
+    elif p and p.state == "running":
+        put("kit", "now", "the prepare box is at work")
+    elif p and p.state == "failed":
+        put("kit", "warn", "the prepare box failed -- see its log")
+    else:
+        put("kit", "todo", "prepare: the plan and the kit groups")
+    r = procs[-1] if procs else None
+    pr = (r.progress or {}) if r else {}
+    if r and r.state == "done":
+        put("process", "done", f"{pr.get('units') or 0} units")
+        put("clips", "now", "download the clips")
+    elif r and r.state == "failed":
+        put("process", "warn", "a unit failed three times -- see Process")
+        put("clips", "todo", "after the process")
+    elif r:
+        put("process", "now", f"{pr.get('done') or 0} of {pr.get('units') or '?'} units")
+        put("clips", "todo", "after the process")
+    else:
+        put("process", "todo", "boxes for the chunks")
+        put("clips", "todo", "after the process")
+    return _finish(st, STAGES)
 
 
 def _game_overview(snap: snap_mod.Snapshot, game) -> dict:

@@ -1,0 +1,378 @@
+"""THE EDGE RECORD (CV-TwoCamera twocam-23): a one-camera game whose boxes, track ids and crops were made on the phone
+(or an NVR) while it recorded. Its GPU work runs on CV-TwoCamera's own worker (cloud/edge_worker.py there) -- not the
+CV fleet's queues: boxes launched here take their units by claim files in the hub and write the CV fleet's status.json
++ log.txt, which this module reads into Unit / StepRun rows like any other unit.
+
+The journey (role "edge"): Footage (the Drive folder that holds the phone's record folder: one file starting with
+"mosaic", proxy.mp4, coords.jsonl, + meta.json / run_summary.json) -> Copy (the copy box, unchanged: the record
+folder is the one "camera") -> Whistles (the four marks on proxy.mp4) -> Kit (a PREPARE box: the plan from the
+whistles, the k-means groups of a stretch of each half and their sheet; the operator gives each group a role) ->
+Process (N GPU boxes: the kit table, the chunks, each half's link and viewer clip) -> Clips (downloaded).
+
+The hub's keys, per match <m> (the worker's docstring is the reference):
+  <m>/edge/job.json            written here at Prepare: the record's keys, the whistles in proxy seconds, clip names
+  <m>/edge/plan.json           written by the prepare unit: the halves, their chunks, the kit stretches
+  <m>/edge/kit/groups.csv, sheet.jpg   the prepare unit's k-means groups
+  <m>/edge/kit_labels.json     written here from the Kit tab: {"groups": {g: class}, "roles": {class: role}}
+  <m>/units/<uid>/status.json, log.txt, done.json, failed/   prep | kit | edge/<half>/<chunk> | link/<half>
+  <m>/edge/clips/<clip>/<file>  each half's viewer clip
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import subprocess
+import tarfile
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from .. import config, models
+from . import fleet, steplog
+
+STAGES = [("source", "Footage"), ("copy", "Copy"), ("marks", "Whistles"), ("kit", "Kit"), ("process", "Process"),
+          ("clips", "Clips")]
+NEEDED = ("proxy.mp4", "coords.jsonl")          # + the one file starting with "mosaic"
+OPTIONAL = ("meta.json", "run_summary.json")
+ROLES = ("A", "B", "keeper", "official", "other")
+COLOUR_WORDS = ("blue", "navy", "red", "orange", "yellow", "white", "dark", "green", "pink", "sky", "keeper", "black",
+                "grey", "purple", "maroon", "other")
+PREP_TYPES = ("g5.xlarge", "g4dn.xlarge", "g5.2xlarge")
+PROCESS_TYPES = ("g5.xlarge", "g4dn.xlarge", "g5.2xlarge", "g6.xlarge")
+STEPS = {          # code -> (name, gpu?)
+    "e0": ("Fetch the record", False), "ec": ("Cut the chunk", False), "e1": ("Box table", False),
+    "e2": ("Shirt colour", False), "e4": ("Id table", False), "e5": ("Crops", False),
+    "e6": ("Back views + shirt reads", True), "e7": ("Ids (the occlusion chain)", False), "eu": ("Upload the chunk", False),
+    "p1": ("The plan from the whistles", False), "pc1": ("Cut the kit stretch of the first half", False),
+    "pc2": ("Cut the kit stretch of the second half", False), "pk": ("Kit groups and their sheet", False),
+    "pu": ("Upload the plan and the groups", False), "k0": ("Fetch the kit stretches", False),
+    "k1": ("Fit the kit table", False), "ku": ("Upload the kit table", False), "l0": ("Fetch the chunks", False),
+    "l1": ("Link the chunks", False), "l2": ("The viewer clip", False), "lu": ("Upload the clip", False)}
+PRESIGN_S = 6 * 3600
+
+
+def is_edge(g) -> bool:
+    return getattr(g, "role", None) == "edge"
+
+
+# ── the record in a Drive folder ────────────────────────────────────────────────────────────────
+
+def record_of(names: list[str]) -> tuple[str | None, list[str]]:
+    """(the mosaic file, what is missing) of a record folder's file names"""
+    mos = [n for n in names if n.lower().startswith("mosaic")]
+    miss = [n for n in NEEDED if n not in names]
+    if len(mos) != 1:
+        miss.insert(0, "one file starting with 'mosaic'" + (f" (there are {len(mos)})" if mos else ""))
+    return (mos[0] if len(mos) == 1 else None), miss
+
+
+def inventory(listing) -> dict:
+    """{cams: {camera_01: {dir, chapters, files}}, other} from `listing(parent_id) -> [{id, name, mimeType, size}]`
+    of the folder that HOLDS the record folder (the copy box copies <dir>/<file>, so the record folder is a 'camera')"""
+    from .sources import FOLDER
+    items = listing(None)
+    loose = [f["name"] for f in items if f["mimeType"] != FOLDER]
+    if record_of(loose)[0]:
+        raise ValueError("this is the record folder itself: paste the folder that holds it")
+    found = []
+    for f in sorted((x for x in items if x["mimeType"] == FOLDER), key=lambda x: x["name"]):
+        files = [x for x in listing(f["id"]) if x["mimeType"] != FOLDER]
+        mosaic, miss = record_of([x["name"] for x in files])
+        if mosaic or any(x["name"].lower().startswith("mosaic") for x in files):
+            found.append((f, files, mosaic, miss))
+    if not found:
+        raise ValueError("no record folder here (a folder with a file starting with 'mosaic', proxy.mp4 and coords.jsonl)")
+    if len(found) > 1:
+        raise ValueError("several record folders here (" + ", ".join(f["name"] for f, *_ in found) +
+                         "): one game is one record -- paste a folder that holds only this one")
+    f, files, mosaic, miss = found[0]
+    if miss:
+        raise ValueError(f"the record folder {f['name']} lacks " + ", ".join(miss))
+    keep = [mosaic, *NEEDED, *[n for n in OPTIONAL if any(x["name"] == n for x in files)]]
+    by = {x["name"]: x for x in files}
+    return {"cams": {"camera_01": {"dir": f["name"], "chapters": keep,
+                                   "files": [{"name": n, "id": by[n]["id"], "size": int(by[n].get("size") or 0)}
+                                             for n in keep]}},
+            "other": loose[:20], "record": {"dir": f["name"], "mosaic": mosaic}}
+
+
+def record_keys(src) -> dict:
+    """the record's hub keys relative to the match (the copy lands in source/<dir>/<file>)"""
+    cam = next(iter((src.cams or {}).values()), None)
+    if not cam:
+        raise ValueError("no record folder in the footage source")
+    mosaic, miss = record_of(cam.get("chapters", []))
+    if miss:
+        raise ValueError("the record folder lacks " + ", ".join(miss))
+    d = cam.get("dir", "camera_01")
+    return {"mosaic": f"source/{d}/{mosaic}", "coords": f"source/{d}/coords.jsonl", "proxy": f"source/{d}/proxy.mp4"}
+
+
+# ── the job, the code, the boxes ────────────────────────────────────────────────────────────────
+
+def job_for(game, src, marks: list, chunk_frames: int = 9000) -> dict:
+    """what the prepare box is asked: the record's keys, the four whistles in proxy seconds, the clips' names"""
+    by = {m.mark: m for m in marks if not m.superseded}
+    miss = [k for k in ("ko1", "ht", "ko2", "ft") if k not in by]
+    if miss:
+        raise ValueError("set the four whistles first (missing " + ", ".join(miss) + ")")
+    wrong = sorted({m.chapter for m in by.values()} - {"proxy.mp4"})
+    if wrong:
+        raise ValueError("the whistles are read on proxy.mp4 (not " + ", ".join(wrong) + ")")
+    secs = {k: float(by[k].time_s) for k in ("ko1", "ht", "ko2", "ft")}
+    if not secs["ko1"] < secs["ht"] <= secs["ko2"] < secs["ft"]:
+        raise ValueError("the whistles are not in order: kick-off < half-time <= second kick-off < full time")
+    return {"record": record_keys(src), "marks_s": secs, "chunk_frames": int(chunk_frames), "margin": 900,
+            "kit_frames": 9000, "kit_groups": 6,
+            "clips": {"h1": f"{game.slug}_h1", "h2": f"{game.slug}_h2"}}
+
+
+def twocam_tar(repo: Path) -> tuple[bytes, str, int]:
+    """CV-TwoCamera's tracked files + uncommitted changes (its cloud/code_tar.py, here) -> (tar, key, files)"""
+    files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=repo,
+                           capture_output=True, text=True, check=True).stdout.splitlines()
+    files = [f for f in files if (repo / f).is_file()]
+    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=repo, capture_output=True, text=True,
+                          check=True).stdout.strip()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for f in sorted(files):
+            t.add(repo / f, arcname=f)
+    data = buf.getvalue()
+    return data, f"code/twocam-{head}-{hashlib.md5(data).hexdigest()[:8]}.tar", len(files)
+
+
+def push_code(env, sess) -> dict:
+    repo = config.twocam_repo()
+    if repo is None:
+        raise RuntimeError("no CV-TwoCamera checkout to push (CONSOLE_TWOCAM_REPO, or the /twocam mount)")
+    data, key, n = twocam_tar(repo)
+    s3 = sess.client("s3", region_name=env.region)
+    try:
+        s3.head_object(Bucket=env.bucket, Key=key)
+        uploaded = False
+    except Exception:              # noqa: BLE001
+        s3.put_object(Bucket=env.bucket, Key=key, Body=data)
+        uploaded = True
+    s3.put_object(Bucket=env.bucket, Key="code/TWOCAM_CURRENT", Body=key.encode())
+    return {"key": key, "files": n, "mb": round(len(data) / 2 ** 20, 1), "uploaded": uploaded}
+
+
+def user_data(env, match: str, mode: str) -> str:
+    repo = config.twocam_repo()
+    if repo is None:
+        raise RuntimeError("no CV-TwoCamera checkout: its cloud/boot.sh is the boxes' user-data")
+    text = (repo / "cloud" / "boot.sh").read_text(encoding="utf-8")
+    return (text.replace("__BUCKET__", env.bucket).replace("__REGION__", env.region).replace("__MATCH__", match)
+            .replace("__MODE__", mode).replace("__PREFIX__", (env.store_prefix or "matches").strip("/")))
+
+
+def launch(env, sess, match: str, mode: str, boxes: int = 1, itype: str = "g5.xlarge", spot: bool = False,
+           vol_gb: int = 150, push: bool = True) -> dict:
+    """`boxes` GPU boxes of the fleet's image with the WORKER role (it reads code/*, reads and writes matches/*),
+    each running CV-TwoCamera's boot.sh; they shut down (and so terminate) when the worker leaves"""
+    if mode not in ("prep", "process"):
+        raise ValueError("mode is prep or process")
+    if not env.worker_role:
+        raise RuntimeError("no worker role in the environment -- run the environment check")
+    code = push_code(env, sess) if push else None
+    ud = user_data(env, match, mode)
+    market = ({"MarketType": "spot", "SpotOptions": {"SpotInstanceType": "one-time",
+                                                     "InstanceInterruptionBehavior": "terminate"}} if spot else None)
+    ids = [fleet._run_instance(env, sess, itype, vol_gb, 250, ud, f"gamescope-edge-{mode}", "edge", match,
+                               profile=env.worker_role, market=market) for _ in range(int(boxes))]
+    return {"instance_ids": ids, "code": code}
+
+
+# ── the units in the hub -> rows ────────────────────────────────────────────────────────────────
+
+def units_of(plan: dict | None, mode: str) -> list[dict]:
+    """the worker's units (cloud/edge_worker.py units(), here): a prepare run has one; a process run the plan's"""
+    if mode == "prep":
+        return [{"uid": "prep", "kind": "prep"}]
+    if not plan:
+        return []
+    out = [{"uid": "kit", "kind": "kit"}] if plan.get("kit_fit") else []
+    out += [{"uid": f"edge/{h['name']}/{c['name']}", "kind": "edge", "half": h["name"], "chunk": c["name"],
+             "frames": c["frames"]} for h in plan["halves"] for c in h["chunks"]]
+    out += [{"uid": f"link/{h['name']}", "kind": "link", "half": h["name"], "clip": h["clip"]} for h in plan["halves"]]
+    return out
+
+
+def _json(store, key):
+    b = store.get_bytes(key)
+    return json.loads(b) if b else None
+
+
+def _ts(v):
+    if not v:
+        return None
+    import datetime as dt
+    t = dt.datetime.fromisoformat(v)
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def sync_edge(s: Session, game, run, store, *, force_logs: bool = False) -> dict:
+    """one edge run (kind edge_prep | edge_proc) from the hub: its units' status / log -> Unit + StepRun rows"""
+    from .sync import _upsert_steps
+    m, mode = run.match, ("prep" if run.kind == "edge_prep" else "process")
+    plan = _json(store, f"{m}/edge/plan.json")
+    if plan and plan != game.plan:
+        game.plan = plan
+    us = units_of(plan, mode)
+    rows = {u.uid: u for u in s.query(models.Unit).filter_by(run_id=run.id)}
+    counts = {"done": 0, "running": 0, "failed": 0, "parked": 0, "waiting": 0}
+    steps_now = {}
+    for u in us:
+        row = rows.get(u["uid"])
+        if not row:
+            row = models.Unit(run_id=run.id, game_id=game.id, uid=u["uid"], kind=u["kind"], window=u.get("half"),
+                              state="waiting")
+            s.add(row)
+            s.flush()
+        st = _json(store, f"{m}/units/{u['uid']}/status.json") or {}
+        done = store.exists(f"{m}/units/{u['uid']}/done.json")
+        state = "done" if done else (st.get("state") or "waiting")
+        fails = len(store.list(f"{m}/units/{u['uid']}/failed/")) if state == "failed" else 0
+        changed = state != row.state
+        row.state = state
+        row.attempt = st.get("attempt")
+        row.instance_id = (st.get("instance") or "")[:32] or None
+        row.itype = st.get("itype") or row.itype
+        row.started_at = _ts(st.get("started")) or row.started_at
+        row.ended_at = _ts(st.get("ended")) if st.get("ended") else row.ended_at
+        row.heartbeat_at = _ts(st.get("heartbeat")) or row.heartbeat_at
+        row.current_step = (st.get("step") or "").replace("STEP ", "").split(" ")[0][:16] or None
+        row.code_key = st.get("code") or row.code_key
+        row.error = st.get("error") or None
+        if state in ("running",) or changed or force_logs:
+            text = (store.get_bytes(f"{m}/units/{u['uid']}/log.txt") or b"").decode("utf-8", "replace")
+            if text:
+                _upsert_steps(s, row, steplog.parse(text), None)
+                row.log_tail = steplog.tail(text, 40)
+        row.last_synced = models.now()
+        counts[("parked" if fails >= 3 else "failed") if state == "failed" else
+               state if state in counts else "waiting"] += 1
+        if state == "running":
+            steps_now[u["uid"]] = row.current_step
+    n = len(us)
+    run.progress = {"units": n, **counts, "steps": steps_now, "plan": bool(plan)}
+    if n and counts["done"] == n:
+        run.state = "done"
+        run.ended_at = run.ended_at or models.now()
+    elif counts["parked"]:
+        run.state, run.error = "failed", f"{counts['parked']} unit(s) failed three times"
+    elif counts["running"] or counts["done"]:
+        run.state = "running"
+    run.last_synced = models.now()
+    return run.progress
+
+
+# ── views ───────────────────────────────────────────────────────────────────────────────────────
+
+def step_rows(rows: list) -> list[dict]:
+    return [{"code": r.step, "seq": r.seq, "name": STEPS.get(r.step, (r.step, False))[0],
+             "gpu": STEPS.get(r.step, ("", False))[1], "state": r.state, "minutes":
+             round(r.duration_s / 60, 1) if r.duration_s is not None else None} for r in rows]
+
+
+def time_left(units: list) -> float | None:
+    """minutes: the median minutes of the done chunks x the chunks left / the boxes at work (an estimate)"""
+    done = sorted(u["minutes"] for u in units if u["kind"] == "edge" and u["state"] == "done" and u["minutes"])
+    left = sum(1 for u in units if u["kind"] in ("edge", "link") and u["state"] != "done")
+    boxes = max(1, len({u["instance"] for u in units if u["state"] == "running" and u["instance"]}))
+    if not done or not left:
+        return None
+    return round(done[len(done) // 2] * left / boxes, 1)
+
+
+def unit_view(s: Session, u, steps: list) -> dict:
+    mins = ((u.ended_at - u.started_at).total_seconds() / 60 if u.ended_at and u.started_at else None)
+    return {"id": u.id, "uid": u.uid, "kind": u.kind, "half": u.window, "state": u.state, "attempt": u.attempt,
+            "instance": u.instance_id, "itype": u.itype, "step": u.current_step,
+            "step_name": STEPS.get(u.current_step or "", (u.current_step, False))[0],
+            "heartbeat": u.heartbeat_at.isoformat() if u.heartbeat_at else None,
+            "minutes": round(mins, 1) if mins is not None else None, "error": u.error, "steps": step_rows(steps)}
+
+
+def groups(store, m: str) -> list[dict]:
+    b = store.get_bytes(f"{m}/edge/kit/groups.csv")
+    if not b:
+        return []
+    by: dict[int, dict] = {}
+    for r in csv.DictReader(io.StringIO(b.decode("utf-8"))):
+        g = by.setdefault(int(r["group"]), {"group": int(r["group"]), "tracks": 0, "boxes": 0, "lab": [0.0, 0.0, 0.0]})
+        g["tracks"] += 1
+        g["boxes"] += int(float(r.get("boxes") or 0))
+        for i, k in enumerate("LAB"):
+            g["lab"][i] += float(r.get(k) or 0)
+    for g in by.values():
+        g["lab"] = [round(v / g["tracks"], 1) for v in g["lab"]]
+        g["rgb"] = lab_hex(g["lab"])
+    return [by[k] for k in sorted(by)]
+
+
+def lab_hex(lab) -> str:
+    """the group's median colour as a swatch: (0.5 L, a, b) of OpenCV 8-bit Lab -> #rrggbb"""
+    L, a, b = lab[0] * 2 * 100 / 255, lab[1] - 128, lab[2] - 128
+    fy = (L + 16) / 116
+    fx, fz = fy + a / 500, fy - b / 200
+    inv = (lambda t: t ** 3 if t ** 3 > 0.008856 else (t - 16 / 116) / 7.787)   # noqa: E731
+    X, Y, Z = 0.95047 * inv(fx), 1.0 * inv(fy), 1.08883 * inv(fz)
+    rgb = [3.2406 * X - 1.5372 * Y - 0.4986 * Z, -0.9689 * X + 1.8758 * Y + 0.0415 * Z,
+           0.0557 * X - 0.2040 * Y + 1.0570 * Z]
+    g = [(1.055 * c ** (1 / 2.4) - 0.055) if c > 0.0031308 else 12.92 * c for c in (max(0.0, c) for c in rgb)]
+    return "#" + "".join(f"{min(255, max(0, round(v * 255))):02x}" for v in g)
+
+
+def check_labels(body: dict, group_ids: list[int]) -> dict:
+    """{"groups": {g: class or ""}, "roles": {class: role}} -> the labels the kit unit reads; raises ValueError"""
+    gs = {str(k): (v or "").strip().lower() for k, v in (body.get("groups") or {}).items()}
+    unknown = sorted(set(gs) - {str(g) for g in group_ids})
+    if unknown:
+        raise ValueError("no such group: " + ", ".join(unknown))
+    used = {c for c in gs.values() if c}
+    roles = {str(k).strip().lower(): v for k, v in (body.get("roles") or {}).items() if str(k).strip().lower() in used}
+    if used - set(roles):
+        raise ValueError("give a role to " + ", ".join(sorted(used - set(roles))))
+    bad = [c for c, r in roles.items() if r not in ROLES]
+    if bad:
+        raise ValueError("a role is one of " + ", ".join(ROLES) + " (not for " + ", ".join(bad) + ")")
+    for c in used:
+        if not c.isalpha() or len(c) > 16:
+            raise ValueError(f"a class is one word of letters: {c!r}")
+    teams = {r for r in roles.values()}
+    if not {"A", "B"} <= teams:
+        raise ValueError("the two teams need a group each (team A and team B)")
+    return {"groups": {g: c for g, c in gs.items() if c}, "roles": roles}
+
+
+def clip_links(store, m: str, plan: dict | None) -> list[dict]:
+    """each half's clip files with a 6-hour link each, and the PowerShell lines that fetch them"""
+    out = []
+    for h in (plan or {}).get("halves", []):
+        pre = f"{m}/edge/clips/{h['clip']}/"
+        keys = store.list(pre)
+        if not keys:
+            out.append({"half": h["name"], "clip": h["clip"], "ready": False, "files": []})
+            continue
+        files = []
+        for k in keys:
+            url = store.s3.generate_presigned_url("get_object", Params={"Bucket": store.bucket, "Key": store._k(k)},
+                                                  ExpiresIn=PRESIGN_S)
+            files.append({"name": k[len(pre):], "url": url})
+        out.append({"half": h["name"], "clip": h["clip"], "ready": True, "files": files})
+    return out
+
+
+def download_script(clips: list[dict], dest: str) -> str:
+    lines = [f'$root = "{dest}"']
+    for c in clips:
+        if not c["ready"]:
+            continue
+        lines.append(f'New-Item -ItemType Directory -Force "$root\\{c["clip"]}" | Out-Null')
+        for f in c["files"]:
+            lines.append(f'Invoke-WebRequest -Uri "{f["url"]}" -OutFile "$root\\{c["clip"]}\\{f["name"]}"')
+    return "\n".join(lines)

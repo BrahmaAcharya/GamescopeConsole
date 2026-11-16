@@ -8,11 +8,12 @@ import { ErrorNote, Field } from "../components/ui";
 const KINDS = [
   { kind: "full", title: "Full game", what: "The whistles split it into halves. Starts with a 5 + 5 minute sample; the rest runs after your OK." },
   { kind: "clip", title: "Small clip", what: "A stretch of 1 to 2 minutes, no whistles. Ships to the app as one fixture, shown as a full game." },
+  { kind: "edge", title: "Edge record", what: "One camera's record from the phone or an NVR (its boxes, track ids and crops). The whistles split it into halves; each half becomes a viewer clip." },
 ];
 
 export default function NewGamePage() {
   const [params] = useSearchParams();
-  const [kind, setKind] = useState(params.get("kind") === "clip" ? "clip" : "full");
+  const [kind, setKind] = useState(["clip", "edge"].includes(params.get("kind") || "") ? params.get("kind") as string : "full");
   const [f, setF] = useState({ name: "", slug: "", played_on: "", venue: "", home_team: "", away_team: "", notes: "" });
   const [slugTouched, setSlugTouched] = useState(false);
   const [err, setErr] = useState<any>(null);

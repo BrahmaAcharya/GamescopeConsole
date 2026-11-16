@@ -93,6 +93,12 @@ def drive_inventory(token: str, root: str) -> dict:
     return {"cams": cams, "other": other[:20]}
 
 
+def edge_inventory(token: str, root: str) -> dict:
+    """An edge record's folder (CV-TwoCamera): `root` holds the phone's record folder (services/edge.inventory)."""
+    from .edge import inventory
+    return inventory(lambda parent: _drive_list(token, parent or root))
+
+
 def rclone_conf_sa(info: dict, remote: str = "gdrive") -> str:
     return (f"[{remote}]\ntype = drive\nscope = drive.readonly\n"
             f"service_account_credentials = {json.dumps(info, separators=(',', ':'))}\n")

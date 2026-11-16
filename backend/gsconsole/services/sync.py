@@ -284,6 +284,9 @@ def sync_game(s: Session, game: models.Game, sess, *, force_logs: bool = False) 
         if run.kind in ("process", "rerun"):
             ids = [u.instance_id for u in s.query(models.Unit).filter_by(run_id=run.id, state="running")]
             out[run.id] = sync_process(s, game, run, store, markets=instance_markets(ec2, ids), force_logs=force_logs)
+        elif run.kind in ("edge_prep", "edge_proc"):             # an edge record (CV-TwoCamera's worker)
+            from . import edge
+            out[run.id] = edge.sync_edge(s, game, run, store, force_logs=force_logs)
         elif run.kind in LOG_KEYS:
             out[run.id] = {"stage": sync_box_run(s, run, store, ec2).get("stage")}
             if run.kind == "ingest" and run.state == "done":

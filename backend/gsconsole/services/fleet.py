@@ -476,7 +476,9 @@ sudo -u ubuntu -H bash /home/ubuntu/CV-perf/cloud/match/deliver_box.sh {match} {
 
 
 def _run_instance(env, sess, itype: str, vol_gb: int, throughput: int, user_data: str, name: str, role_tag: str,
-                  match: str = "") -> str:
+                  match: str = "", profile: str | None = None, market: dict | None = None) -> str:
+    """profile: the instance profile (default the ingest role; an edge box takes the worker role); market: spot
+    options (default on-demand)"""
     if not env.image_id:
         raise RuntimeError("no machine image set -- run the environment check")
     ec2 = sess.client("ec2", region_name=env.region)
@@ -485,7 +487,7 @@ def _run_instance(env, sess, itype: str, vol_gb: int, throughput: int, user_data
     if match:
         tags.append({"Key": MATCH_TAG, "Value": match})
     kw = dict(ImageId=env.image_id, InstanceType=itype, MinCount=1, MaxCount=1,
-              SecurityGroupIds=[_sg_id(env, sess)], IamInstanceProfile={"Name": env.ingest_role},
+              SecurityGroupIds=[_sg_id(env, sess)], IamInstanceProfile={"Name": profile or env.ingest_role},
               BlockDeviceMappings=[{"DeviceName": "/dev/sda1", "Ebs": {"VolumeSize": vol_gb, "VolumeType": "gp3",
                                                                       "Throughput": throughput, "Iops": 6000,
                                                                       "DeleteOnTermination": True}}],
@@ -495,5 +497,7 @@ def _run_instance(env, sess, itype: str, vol_gb: int, throughput: int, user_data
               TagSpecifications=[{"ResourceType": "instance", "Tags": tags}])
     if env.key_name:
         kw["KeyName"] = env.key_name
+    if market:
+        kw["InstanceMarketOptions"] = market
     r = ec2.run_instances(**kw)
     return r["Instances"][0]["InstanceId"]

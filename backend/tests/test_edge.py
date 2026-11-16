@@ -1,0 +1,216 @@
+"""An edge record (CV-TwoCamera twocam-23, services/edge.py): the record folder in Drive, the job, the labels, the units
+the worker writes read back into rows -- and the journey through the API on moto (no AWS)."""
+import json
+import sys
+from types import SimpleNamespace
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from gsconsole import config
+from gsconsole.services import edge
+
+FOLDER = "application/vnd.google-apps.folder"
+
+
+def _listing(tree):
+    """tree: {None: [items of the root], "<folder id>": [items]}"""
+    return lambda parent: tree[parent]
+
+
+def _f(name, i=None, folder=False):
+    return {"id": i or name, "name": name, "mimeType": FOLDER if folder else "video/mp4", "size": "10"}
+
+
+REC = [_f("mosaic-002.mp4"), _f("proxy.mp4"), _f("coords.jsonl"), _f("meta.json"), _f("calib_4k.mp4")]
+
+
+def test_the_record_folder_inside_the_folder_given():
+    inv = edge.inventory(_listing({None: [_f("Cobham_14_Nov", "r1", True), _f("notes.txt")], "r1": REC}))
+    cam = inv["cams"]["camera_01"]
+    assert cam["dir"] == "Cobham_14_Nov"
+    assert cam["chapters"] == ["mosaic-002.mp4", "proxy.mp4", "coords.jsonl", "meta.json"]      # not the 4K
+    with pytest.raises(ValueError, match="record folder itself"):
+        edge.inventory(_listing({None: REC}))
+    with pytest.raises(ValueError, match="lacks coords.jsonl"):
+        edge.inventory(_listing({None: [_f("r", "r1", True)], "r1": REC[:2]}))
+    with pytest.raises(ValueError, match="several record folders"):
+        edge.inventory(_listing({None: [_f("a", "a", True), _f("b", "b", True)], "a": REC, "b": REC}))
+    with pytest.raises(ValueError, match="no record folder"):
+        edge.inventory(_listing({None: [_f("x", "x", True)], "x": [_f("GX010001.MP4")]}))
+
+
+def _marks(**kw):
+    return [SimpleNamespace(mark=k, chapter=kw.get("chapter", "proxy.mp4"), time_s=v, superseded=False)
+            for k, v in (("ko1", 900.0), ("ht", 3600.5), ("ko2", 4500.0), ("ft", 7200.0))]
+
+
+def test_the_job_from_the_source_and_the_whistles():
+    src = SimpleNamespace(cams={"camera_01": {"dir": "Rec", "chapters": ["mosaic-002.mp4", "proxy.mp4", "coords.jsonl"]}})
+    job = edge.job_for(SimpleNamespace(slug="c14"), src, _marks())
+    assert job["record"] == {"mosaic": "source/Rec/mosaic-002.mp4", "coords": "source/Rec/coords.jsonl",
+                             "proxy": "source/Rec/proxy.mp4"}
+    assert job["marks_s"] == {"ko1": 900.0, "ht": 3600.5, "ko2": 4500.0, "ft": 7200.0}
+    assert job["clips"] == {"h1": "c14_h1", "h2": "c14_h2"}
+    with pytest.raises(ValueError, match="read on proxy.mp4"):
+        edge.job_for(SimpleNamespace(slug="c14"), src, _marks(chapter="mosaic-002.mp4"))
+    with pytest.raises(ValueError, match="missing ft"):
+        edge.job_for(SimpleNamespace(slug="c14"), src, _marks()[:3])
+
+
+def test_the_labels():
+    ok = edge.check_labels({"groups": {"0": "Sky", "1": "pink", "2": "sky", "3": "keeper", "4": "", "5": "dark"},
+                            "roles": {"sky": "A", "pink": "B", "keeper": "keeper", "dark": "official"}}, [0, 1, 2, 3, 4, 5])
+    assert ok["groups"] == {"0": "sky", "1": "pink", "2": "sky", "3": "keeper", "5": "dark"}       # 4: left out
+    with pytest.raises(ValueError, match="role to pink"):
+        edge.check_labels({"groups": {"0": "sky", "1": "pink"}, "roles": {"sky": "A"}}, [0, 1])
+    with pytest.raises(ValueError, match="two teams"):
+        edge.check_labels({"groups": {"0": "sky"}, "roles": {"sky": "A"}}, [0])
+    with pytest.raises(ValueError, match="no such group"):
+        edge.check_labels({"groups": {"9": "sky"}, "roles": {"sky": "A"}}, [0])
+    assert edge.lab_hex([127.5, 128, 128]).startswith("#") and len(edge.lab_hex([100, 150, 130])) == 7
+
+
+def test_the_units_are_the_workers_own():
+    """the console's units_of() and CV-TwoCamera's units() name the same units in the same order"""
+    repo = config.twocam_repo()
+    if repo is None:
+        pytest.skip("no CV-TwoCamera checkout")
+    sys.path.insert(0, str(repo))
+    from cloud import edge_worker as W
+    plan = W.make_plan("m", {"h1": (0, 26999), "h2": (40000, 66999)}, {"mosaic": "a", "coords": "b", "proxy": "c"},
+                       kit_fit=True)
+    assert [u["uid"] for u in edge.units_of(plan, "process")] == [u["uid"] for u in W.units(plan)]
+    assert [u["kind"] for u in edge.units_of(plan, "process")] == [u["kind"] for u in W.units(plan)]
+    assert edge.units_of(None, "prep") == [{"uid": "prep", "kind": "prep"}]
+
+
+def _aws():
+    ec2 = boto3.client("ec2", region_name="us-east-1")
+    image = ec2.describe_images(Owners=["amazon"])["Images"][0]["ImageId"]
+    ec2.create_security_group(GroupName="gamescope-ssh", Description="t")
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.create_bucket(Bucket="gamescope-test")
+    boto3.client("iam", region_name="us-east-1").create_instance_profile(InstanceProfileName="gamescope-worker")
+    return ec2, s3, image
+
+
+def _put(s3, key, body):
+    s3.put_object(Bucket="gamescope-test", Key=f"matches/{key}", Body=body if isinstance(body, bytes) else
+                  (body if isinstance(body, str) else json.dumps(body)).encode())
+
+
+LOG = ("[2026-11-16 10:00:00] STEP e0 [cpu] fetch the record\n[2026-11-16 10:00:30] STEP e0 done\n"
+       "[2026-11-16 10:00:30] STEP p1 [cpu] the plan from the whistles\n[2026-11-16 10:01:00] STEP p1 done\n")
+
+
+@mock_aws
+def test_the_journey_through_the_api(signed_in):
+    if config.twocam_repo() is None:
+        pytest.skip("no CV-TwoCamera checkout (its boot.sh is the user-data)")
+    from gsconsole import db, models
+    from gsconsole.services import sync
+    c = signed_in
+    ec2, s3, image = _aws()
+    with db.session() as s:
+        env = s.query(models.Environment).first()
+        env.image_id, env.worker_role, env.region, env.store_prefix = image, "gamescope-worker", "us-east-1", "matches"
+        env.security_group = "gamescope-ssh"
+    r = c.post("/api/games", json={"slug": "c14e", "name": "Cobham 14 Nov", "kind": "edge"})
+    assert r.status_code == 200, r.text
+    assert r.json()["role"] == "edge" and [x["key"] for x in r.json()["overview"]["stages"]] == \
+        ["source", "copy", "marks", "kit", "process", "clips"]
+    r = c.post("/api/games/c14e/source/drive/legacy", json={"folder": "1AbCdEfGhIjK", "cams": {"camera_01": {
+        "dir": "Rec", "chapters": ["mosaic-002.mp4", "proxy.mp4", "coords.jsonl"]}}})
+    assert r.status_code == 200, r.text
+    bad = c.post("/api/games/c14e/source/drive/legacy", json={"folder": "1AbCdEfGhIjK", "cams": {"camera_01": {
+        "dir": "Rec", "chapters": ["proxy.mp4"]}}})
+    assert bad.status_code == 400 and "mosaic" in bad.text
+    r = c.put("/api/games/c14e/marks", json={"camera": "camera_01", "marks": {
+        "ko1": {"chapter": "proxy.mp4", "time": "15:00"}, "ht": {"chapter": "proxy.mp4", "time": "1:00:00"},
+        "ko2": {"chapter": "proxy.mp4", "time": "1:15:00"}, "ft": {"chapter": "proxy.mp4", "time": "2:00:00"}}})
+    assert r.status_code == 200, r.text
+    assert c.post("/api/games/c14e/edge/prepare", json={}).status_code == 409          # not copied yet
+    with db.session() as s:
+        g = s.query(models.Game).filter_by(slug="c14e").one()
+        s.add(models.Run(game_id=g.id, kind="ingest", match="c14e", state="done", params={"mode": "copy"}))
+    r = c.post("/api/games/c14e/edge/prepare", json={"push_code": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["kind"] == "edge_prep" and len(r.json()["instances"]) == 1
+    job = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/job.json")["Body"].read())
+    assert job["record"]["mosaic"] == "source/Rec/mosaic-002.mp4" and job["marks_s"]["ht"] == 3600.0
+    inst = ec2.describe_instances(InstanceIds=r.json()["instances"])["Reservations"][0]["Instances"][0]
+    assert inst["IamInstanceProfile"]["Arn"].endswith("/gamescope-worker")
+    ud = ec2.describe_instance_attribute(InstanceId=inst["InstanceId"], Attribute="userData")["UserData"]["Value"]
+    import base64
+    ud = base64.b64decode(ud).decode()
+    assert "M=c14e; MODE=prep; P=matches" in ud and "B=gamescope-test" in ud
+    assert c.post("/api/games/c14e/edge/prepare", json={"push_code": False}).status_code == 409   # one at a time
+    # the prepare box's work in the hub
+    plan = {"match": "c14e", "kit_fit": True, "kit_stretches": {"h1": [1, 2], "h2": [3, 4]},
+            "halves": [{"name": "h1", "window": [0, 17999], "clip": "c14e_h1",
+                        "chunks": [{"name": "c01", "frames": [0, 8999]}, {"name": "c02", "frames": [9000, 17999]}]},
+                       {"name": "h2", "window": [20000, 28999], "clip": "c14e_h2",
+                        "chunks": [{"name": "c01", "frames": [20000, 28999]}]}]}
+    _put(s3, "c14e/edge/plan.json", plan)
+    _put(s3, "c14e/units/prep/status.json", {"state": "done", "claim": 1, "step": "STEP pu done", "instance": "i-1"})
+    _put(s3, "c14e/units/prep/log.txt", LOG)
+    _put(s3, "c14e/units/prep/done.json", {"unit": "prep"})
+    _put(s3, "c14e/edge/kit/groups.csv", "tid,group,L,A,B,boxes\n5,0,90,118,110,40\n6,1,86,156,130,50\n7,1,80,150,128,30\n")
+    _put(s3, "c14e/edge/kit/sheet.jpg", b"\xff\xd8jpg")
+    sess = boto3.Session(region_name="us-east-1")
+    with db.session() as s:
+        g = s.query(models.Game).filter_by(slug="c14e").one()
+        sync.sync_game(s, g, sess, force_logs=True)
+    e = c.get("/api/games/c14e/edge").json()
+    assert e["prep"]["state"] == "done" and e["plan"]["halves"][0]["chunks"] == 2
+    assert [x["code"] for x in e["prep_units"][0]["steps"]] == ["e0", "p1"]
+    assert e["prep_units"][0]["steps"][1]["name"] == "The plan from the whistles"
+    k = c.get("/api/games/c14e/edge/kit").json()
+    assert [(x["group"], x["tracks"]) for x in k["groups"]] == [(0, 1), (1, 2)] and k["labels"] is None
+    assert c.get("/api/games/c14e/edge/kit/sheet").content == b"\xff\xd8jpg"
+    assert c.post("/api/games/c14e/edge/process", json={"push_code": False}).status_code == 409   # no labels yet
+    r = c.put("/api/games/c14e/edge/kit", json={"groups": {"0": "sky", "1": "pink"}, "roles": {"sky": "A", "pink": "B"}})
+    assert r.status_code == 200, r.text
+    lab = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/kit_labels.json")["Body"].read())
+    assert lab == {"groups": {"0": "sky", "1": "pink"}, "roles": {"sky": "A", "pink": "B"}}
+    r = c.post("/api/games/c14e/edge/process", json={"boxes": 2, "spot": True, "push_code": False})
+    assert r.status_code == 200, r.text
+    assert len(r.json()["instances"]) == 2 and r.json()["kind"] == "edge_proc"
+    r2 = c.post("/api/games/c14e/edge/process", json={"boxes": 1, "push_code": False})
+    assert r2.json()["id"] == r.json()["id"] and len(r2.json()["instances"]) == 3          # more boxes, one run
+    # the process boxes' work: the kit and one chunk done, one running
+    for uid in ("kit", "edge/h1/c01"):
+        _put(s3, f"c14e/units/{uid}/status.json", {"state": "done", "claim": 1, "step": "STEP eu done",
+                                                    "started": "2026-11-16T10:00:00+00:00",
+                                                    "ended": "2026-11-16T10:50:00+00:00", "instance": "i-2"})
+        _put(s3, f"c14e/units/{uid}/done.json", {})
+    _put(s3, "c14e/units/edge/h1/c02/status.json", {"state": "running", "claim": 1, "step": "STEP e6 [gpu] back views",
+                                                     "heartbeat": "2026-11-16T10:40:00+00:00", "instance": "i-3"})
+    _put(s3, "c14e/units/edge/h1/c02/log.txt", "[2026-11-16 10:00:00] STEP e6 [gpu] back views + reads\n")
+    with db.session() as s:
+        g = s.query(models.Game).filter_by(slug="c14e").one()
+        sync.sync_game(s, g, sess)
+    e = c.get("/api/games/c14e/edge").json()
+    by = {u["uid"]: u for u in e["units"]}
+    assert list(by) == ["kit", "edge/h1/c01", "edge/h1/c02", "edge/h2/c01", "link/h1", "link/h2"]
+    assert by["edge/h1/c02"]["state"] == "running" and by["edge/h1/c02"]["step"] == "e6"
+    assert by["edge/h1/c02"]["step_name"] == "Back views + shirt reads" and by["edge/h1/c01"]["minutes"] == 50.0
+    assert e["process"]["progress"]["done"] == 2 and e["time_left_min"] == 200.0          # 50 min x 4 left / 1 box
+    g = c.get("/api/games/c14e").json()
+    st = {x["key"]: x["state"] for x in g["overview"]["stages"]}
+    assert st == {"source": "done", "copy": "done", "marks": "done", "kit": "done", "process": "now", "clips": "todo"}
+    # the clips
+    _put(s3, "c14e/edge/clips/c14e_h1/video.mp4", b"v")
+    _put(s3, "c14e/edge/clips/c14e_h1/players.json", b"{}")
+    cl = c.get("/api/games/c14e/edge/clips", params={"dest": "D:/Clips"}).json()
+    assert [(x["clip"], x["ready"]) for x in cl["clips"]] == [("c14e_h1", True), ("c14e_h2", False)]
+    assert cl["clips"][0]["files"] == ["players.json", "video.mp4"]
+    assert 'Invoke-WebRequest -Uri "https://' in cl["script"] and '-OutFile "$root\\c14e_h1\\video.mp4"' in cl["script"]
+
+
+def test_not_an_edge_record(signed_in):
+    c = signed_in
+    c.post("/api/games", json={"slug": "full1", "name": "A full game", "kind": "full"})
+    assert c.get("/api/games/full1/edge").status_code == 409

@@ -180,7 +180,9 @@ def load(s: Session, scope) -> Snapshot:
         "runs": select(R.id, R.game_id, R.kind, R.match, R.state,
                        R.params["mode"].as_string().label("mode"),
                        R.params["plan_only"].as_boolean().label("plan_only"),
-                       R.progress["stage_name"].as_string().label("stage_name")).where(R.game_id.in_(ids)),
+                       R.progress["stage_name"].as_string().label("stage_name"),
+                       R.progress["units"].as_integer().label("p_units"),          # an edge run's counts (twocam-23)
+                       R.progress["done"].as_integer().label("p_done")).where(R.game_id.in_(ids)),
         "marks": select(M.id, M.game_id, M.mark, M.camera).where(M.superseded.is_(False), M.game_id.in_(ids)),
         "units": select(U.id, U.game_id, U.kind, U.state, U.window.label("window"), U.ended_at,
                         R.kind.label("run_kind"), R.match.label("run_match"))
@@ -198,7 +200,7 @@ def load(s: Session, scope) -> Snapshot:
     loaded = {name: _rows(row[name], types) for name, (_, types) in built.items()}
     for r in loaded["runs"]:                              # the overviews read these two dicts, not the whole JSON
         r.params = {"mode": r.mode, "plan_only": r.plan_only}
-        r.progress = {"stage_name": r.stage_name}
+        r.progress = {"stage_name": r.stage_name, "units": r.p_units, "done": r.p_done}
     for g in loaded["games"]:
         h = g.plan_halves
         if isinstance(h, (str, bytes)):                   # SQLite hands the inner array back as text

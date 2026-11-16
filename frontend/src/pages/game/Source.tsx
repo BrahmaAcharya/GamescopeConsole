@@ -101,10 +101,10 @@ function Connected({ game, s, onChange }: { game: any; s: any; onChange: () => v
 function Connect({ game, onDone, canCancel }: { game: any; onDone: () => void; canCancel: boolean }) {
   const [kind, setKind] = useState<"drive" | "s3">("drive");
   return (
-    <Card title="Where is the footage?" hint="one folder per camera inside it (CAM1, CAM2, ...)" right={canCancel ? <button className="btn quiet sm" onClick={onDone}>Cancel</button> : null}>
+    <Card title="Where is the footage?" hint={game.role === "edge" ? "the Drive folder that HOLDS the phone's record folder (the one with mosaic…, proxy.mp4, coords.jsonl)" : "one folder per camera inside it (CAM1, CAM2, ...)"} right={canCancel ? <button className="btn quiet sm" onClick={onDone}>Cancel</button> : null}>
       <div className="choice">
         <button className={kind === "drive" ? "on" : ""} onClick={() => setKind("drive")}><IDrive className="" /><b>Google Drive</b><span>A shared match folder in Drive</span></button>
-        <button className={kind === "s3" ? "on" : ""} onClick={() => setKind("s3")}><IBucket className="" /><b>Amazon S3</b><span>A bucket in our account or a client's</span></button>
+        {game.role !== "edge" && <button className={kind === "s3" ? "on" : ""} onClick={() => setKind("s3")}><IBucket className="" /><b>Amazon S3</b><span>A bucket in our account or a client's</span></button>}
       </div>
       {kind === "drive" ? <DriveForm game={game} onDone={onDone} /> : <S3Form game={game} onDone={onDone} />}
     </Card>
@@ -117,7 +117,9 @@ function DriveForm({ game, onDone }: { game: any; onDone: () => void }) {
   const [key, setKey] = useState("");
   const [cid, setCid] = useState("");
   const [csec, setCsec] = useState("");
-  const [cams, setCams] = useState(`{
+  const [cams, setCams] = useState(game.role === "edge" ? `{
+  "camera_01": {"dir": "<the record folder>", "chapters": ["mosaic-002.mp4", "proxy.mp4", "coords.jsonl"]}
+}` : `{
   "camera_01": {"dir": "CAM1", "chapters": ["GX010010.MP4", "GX020010.MP4"]},
   "camera_02": {"dir": "CAM2", "chapters": ["GX010017.MP4", "GX020017.MP4"]}
 }`);

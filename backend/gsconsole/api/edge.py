@@ -1,0 +1,207 @@
+"""An edge record's own routes (CV-TwoCamera twocam-23; services/edge.py says what an edge record is). Footage, Copy
+and Whistles are the existing routes (the source, the copy box, the four marks on proxy.mp4); here: the Kit
+(Prepare box, the groups, the labels), Process (the boxes, the units) and the Clips."""
+from __future__ import annotations
+
+import json
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from .. import cv, models
+from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
+from ..services import boxes, edge, journey, runs
+
+router = APIRouter(tags=["edge"])
+
+
+def _edge_game(s: Session, slug: str) -> models.Game:
+    g = game_by_slug(s, slug)
+    if not edge.is_edge(g):
+        raise HTTPException(409, "this is not an edge record")
+    return g
+
+
+def _runs(s: Session, g, kind: str) -> list[models.Run]:
+    return s.query(models.Run).filter_by(game_id=g.id, kind=kind).order_by(models.Run.id).all()
+
+
+def _copied(s: Session, g) -> bool:
+    return any((r.params or {}).get("mode") == "copy" and r.state == "done" for r in _runs(s, g, "ingest"))
+
+
+def _run_view(r: models.Run | None) -> dict | None:
+    if not r:
+        return None
+    return {"id": r.id, "kind": r.kind, "state": r.state, "label": r.label, "progress": r.progress or {},
+            "instances": (r.params or {}).get("instances", []), "itype": (r.params or {}).get("itype"),
+            "spot": (r.params or {}).get("spot"), "started_at": r.started_at.isoformat() if r.started_at else None,
+            "ended_at": r.ended_at.isoformat() if r.ended_at else None, "error": r.error}
+
+
+@router.get("/api/games/{slug}/edge")
+def get_edge(slug: str, _=Depends(require_session), s: Session = Depends(get_db)):
+    """the Kit and Process tabs' state: the runs, the units and their steps (three statements), the plan's halves"""
+    g = _edge_game(s, slug)
+    src = runs.source_of(s, g)
+    prep = (_runs(s, g, "edge_prep") or [None])[-1]
+    proc = (_runs(s, g, "edge_proc") or [None])[-1]
+    units = []
+    for r in (prep, proc):
+        if not r:
+            continue
+        us = s.query(models.Unit).filter_by(run_id=r.id).order_by(models.Unit.id).all()
+        steps: dict[int, list] = {}
+        for st in (s.query(models.StepRun).filter(models.StepRun.unit_id.in_([u.id for u in us]))
+                   .order_by(models.StepRun.id) if us else []):
+            steps.setdefault(st.unit_id, []).append(st)
+        for u in us:
+            v = edge.unit_view(s, u, steps.get(u.id, []))
+            v["run"] = r.kind
+            units.append(v)
+    plan = g.plan or {}
+    marks = {m.mark: {"chapter": m.chapter, "seconds": m.time_s} for m in journey.active_marks(s, g)}
+    rec = None
+    if src and src.cams:
+        cam = next(iter(src.cams.values()))
+        rec = {"dir": cam.get("dir"), "files": cam.get("chapters", [])}
+    return {"record": rec, "copied": _copied(s, g), "marks": marks,
+            "marks_ok": all(k in marks for k in ("ko1", "ht", "ko2", "ft")),
+            "prep": _run_view(prep), "process": _run_view(proc),
+            "units": [u for u in units if u["run"] == "edge_proc"], "prep_units": [u for u in units if u["run"] == "edge_prep"],
+            "time_left_min": edge.time_left([u for u in units if u["run"] == "edge_proc"]),
+            "plan": {"halves": [{"name": h["name"], "window": h["window"], "chunks": len(h["chunks"]), "clip": h["clip"]}
+                                for h in plan.get("halves", [])], "kit_stretches": plan.get("kit_stretches")} if plan else None,
+            "labels": g.kits if isinstance(g.kits, dict) and "groups" in g.kits else None,
+            "types": {"prep": list(edge.PREP_TYPES), "process": list(edge.PROCESS_TYPES)},
+            "roles": list(edge.ROLES), "colour_words": list(edge.COLOUR_WORDS)}
+
+
+class LaunchIn(BaseModel):
+    itype: str | None = None
+    boxes: int = 1
+    spot: bool = False
+    push_code: bool = True
+
+
+def _launch(s: Session, cs, g, mode: str, body: LaunchIn) -> dict:
+    env = environment_for(s, g.environment_id)
+    sess = cs.aws(env.region)
+    types = edge.PREP_TYPES if mode == "prep" else edge.PROCESS_TYPES
+    itype = body.itype or types[0]
+    if itype not in types:
+        raise HTTPException(400, "the instance type is one of " + ", ".join(types))
+    n = 1 if mode == "prep" else int(body.boxes)
+    if not 1 <= n <= int(env.max_boxes or 48):
+        raise HTTPException(400, f"1 to {int(env.max_boxes or 48)} boxes")
+    try:
+        r = edge.launch(env, sess, g.slug, mode, n, itype, body.spot, push=body.push_code)
+    except (ValueError, RuntimeError) as e:
+        fail_audit(f"edge.{mode}", cs, e, entity="game", entity_id=g.id, game_id=g.id)
+        raise HTTPException(400, boxes.explain(s, sess.client("ec2", region_name=env.region), e)) from e
+    return {"instances": r["instance_ids"], "code": r["code"], "itype": itype, "spot": body.spot, "boxes": n}
+
+
+@router.post("/api/games/{slug}/edge/prepare")
+def prepare(slug: str, body: LaunchIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """the job (the record's keys, the whistles, the clips' names) to the hub, then one PREPARE box"""
+    g = _edge_game(s, slug)
+    if any(r.state in ("planned", "running") for r in _runs(s, g, "edge_prep")):
+        raise HTTPException(409, "a prepare box is already at work")
+    if _runs(s, g, "edge_proc"):
+        raise HTTPException(409, "the process has begun on this plan: a new plan would not match its chunks")
+    if not _copied(s, g):
+        raise HTTPException(409, "copy the record to S3 first (the Copy tab)")
+    src = runs.source_of(s, g)
+    try:
+        job = edge.job_for(g, src, journey.active_marks(s, g))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    env = environment_for(s, g.environment_id)
+    store = cv.hub_store(env, cs.aws(env.region))
+    store.put_bytes(f"{g.slug}/edge/job.json", json.dumps(job, indent=1).encode())
+    r = _launch(s, cs, g, "prep", body)
+    run = models.Run(game_id=g.id, kind="edge_prep", match=g.slug, label="Prepare: the plan and the kit groups",
+                     state="running", started_at=models.now(), params={"job": job, **r},
+                     code_key=(r.get("code") or {}).get("key"), created_by=cs.identity.arn)
+    s.add(run)
+    s.flush()
+    audit(s, cs, "edge.prepare", entity="run", entity_id=run.id, game_id=g.id, details={"job": job, **r})
+    return _run_view(run)
+
+
+@router.get("/api/games/{slug}/edge/kit")
+def get_kit(slug: str, cs=Depends(require_session), s: Session = Depends(get_db)):
+    g = _edge_game(s, slug)
+    env = environment_for(s, g.environment_id)
+    gs = edge.groups(cv.hub_store(env, cs.aws(env.region)), g.slug)
+    return {"groups": gs, "labels": g.kits if isinstance(g.kits, dict) and "groups" in g.kits else None}
+
+
+@router.get("/api/games/{slug}/edge/kit/sheet")
+def kit_sheet(slug: str, cs=Depends(require_session), s: Session = Depends(get_db)):
+    g = _edge_game(s, slug)
+    env = environment_for(s, g.environment_id)
+    b = cv.hub_store(env, cs.aws(env.region)).get_bytes(f"{g.slug}/edge/kit/sheet.jpg")
+    if not b:
+        raise HTTPException(404, "no sheet yet: the prepare box makes it")
+    return Response(b, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
+
+
+class KitIn(BaseModel):
+    groups: dict[str, str]                 # group -> class ("" = leave the group out: a mixed one)
+    roles: dict[str, str]                  # class -> A | B | keeper | official | other
+
+
+@router.put("/api/games/{slug}/edge/kit")
+def put_kit(slug: str, body: KitIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    g = _edge_game(s, slug)
+    env = environment_for(s, g.environment_id)
+    store = cv.hub_store(env, cs.aws(env.region))
+    try:
+        labels = edge.check_labels(body.model_dump(), [x["group"] for x in edge.groups(store, g.slug)])
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    if any(r.state == "done" for r in _runs(s, g, "edge_proc")) or \
+            any(u.state == "done" for r in _runs(s, g, "edge_proc") for u in s.query(models.Unit).filter_by(run_id=r.id, kind="kit")):
+        raise HTTPException(409, "the kit table is made already: the labels can no longer change this match")
+    store.put_bytes(f"{g.slug}/edge/kit_labels.json", json.dumps(labels, indent=1).encode())
+    g.kits = labels
+    audit(s, cs, "edge.kit", entity="game", entity_id=g.id, game_id=g.id, details=labels)
+    return {"labels": labels}
+
+
+@router.post("/api/games/{slug}/edge/process")
+def process(slug: str, body: LaunchIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """N boxes for the kit table, the chunks and the links -- or more boxes for the process already at work"""
+    g = _edge_game(s, slug)
+    if not any(r.state == "done" for r in _runs(s, g, "edge_prep")):
+        raise HTTPException(409, "prepare first (the Kit tab): the plan and the kit groups")
+    if not (isinstance(g.kits, dict) and "groups" in g.kits):
+        raise HTTPException(409, "label the kit groups first (the Kit tab)")
+    live = next((r for r in _runs(s, g, "edge_proc") if r.state in ("planned", "running")), None)
+    r = _launch(s, cs, g, "process", body)
+    if live:
+        live.params = {**(live.params or {}), "instances": [*(live.params or {}).get("instances", []), *r["instances"]]}
+        run = live
+    else:
+        run = models.Run(game_id=g.id, kind="edge_proc", match=g.slug, label="Process: the chunks and the halves",
+                         state="running", started_at=models.now(), params=r, code_key=(r.get("code") or {}).get("key"),
+                         created_by=cs.identity.arn)
+        s.add(run)
+    s.flush()
+    audit(s, cs, "edge.process", entity="run", entity_id=run.id, game_id=g.id, details=r)
+    return _run_view(run)
+
+
+@router.get("/api/games/{slug}/edge/clips")
+def clips(slug: str, dest: str = r"D:\Gamescope\EdgeClips", cs=Depends(require_session), s: Session = Depends(get_db)):
+    """each half's viewer clip: 6-hour links, the PowerShell lines that fetch them, and how to open them"""
+    g = _edge_game(s, slug)
+    env = environment_for(s, g.environment_id)
+    cl = edge.clip_links(cv.hub_store(env, cs.aws(env.region)), g.slug, g.plan)
+    return {"clips": [{k: v for k, v in c.items() if k != "files"} | {"files": [f["name"] for f in c["files"]]} for c in cl],
+            "script": edge.download_script(cl, dest) if any(c["ready"] for c in cl) else "",
+            "open": f"<CV-TwoCamera python> viewer/serve.py --clips \"{dest}\"   then  http://127.0.0.1:8790/?clip=<clip>"}

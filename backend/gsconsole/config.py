@@ -135,6 +135,14 @@ def cv_repo() -> Path | None:
     return p if (p / "pipeline").is_dir() else None
 
 
+def twocam_repo() -> Path | None:
+    """The CV-TwoCamera checkout (mounted read-only at /twocam in the container): an edge record's boxes run its code
+    (pushed to code/twocam-*.tar) and its cloud/boot.sh is their user-data."""
+    p = os.environ.get("CONSOLE_TWOCAM_REPO") or ("/twocam" if Path("/twocam/cloud").exists() else r"D:\Gamescope\CV-TwoCamera")
+    p = Path(p)
+    return p if (p / "cloud" / "edge_worker.py").is_file() else None
+
+
 def cv_host() -> str:
     """The same CV checkout as the HOST sees it (D:\\Gamescope\\CV): the Slice page prints the commands that open
     inspect_rig / scrubviz, and the user runs them outside the container. '' when no checkout is known."""

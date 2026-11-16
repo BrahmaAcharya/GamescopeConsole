@@ -83,7 +83,7 @@ def drive_sa(slug: str, body: SaIn, cs=Depends(require_session), s: Session = De
         info = json.loads(body.key_json)
         if info.get("type") != "service_account" or "private_key" not in info:
             raise ValueError("that is not a service-account key file")
-        inv = src.drive_inventory(src.sa_token(info), fid)
+        inv = (src.edge_inventory if g.role == "edge" else src.drive_inventory)(src.sa_token(info), fid)
         if not inv["cams"]:
             raise ValueError("no camera folders with video files were found in that folder")
         arn = src.put_secret(cs.aws(env.region), env.region, src.secret_name(g.slug, "drive"),
@@ -117,6 +117,14 @@ def drive_legacy(slug: str, body: LegacyIn, cs=Depends(require_session), s: Sess
         raise HTTPException(400, str(e)) from e
     cams = {c: {"dir": v.get("dir", c), "chapters": list(v.get("chapters", [])),
                 "files": [{"name": n} for n in v.get("chapters", [])]} for c, v in body.cams.items()}
+    if g.role == "edge":                       # an edge record: one record folder, its files named by the operator
+        from ..services import edge as edge_svc
+        try:
+            if len(cams) != 1:
+                raise ValueError("an edge record is one record folder")
+            edge_svc.record_keys(models.Source(cams=cams))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
     env = environment_for(s, g.environment_id)
     row = _replace_source(s, g, cs.identity.arn, kind="drive", auth="legacy_ssm", drive_root_folder_id=fid,
                           secret_ref="ssm:/gamescope/rclone-conf", cams=cams,
@@ -160,7 +168,7 @@ def drive_oauth_callback(state: str = "", code: str = "", error: str = "", reque
         g = game_by_slug(s, flow["game"])
         env = environment_for(s, g.environment_id)
         try:
-            inv = src.drive_inventory(tok["access_token"], flow["folder"])
+            inv = (src.edge_inventory if g.role == "edge" else src.drive_inventory)(tok["access_token"], flow["folder"])
             if not inv["cams"]:
                 raise ValueError("no camera folders with video files were found in that folder")
             arn = src.put_secret(cs.aws(env.region), env.region, src.secret_name(g.slug, "drive"),

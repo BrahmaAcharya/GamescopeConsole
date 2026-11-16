@@ -14,7 +14,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
 # git: the code push packs the mounted checkout (tracked files + uncommitted changes); libgl for OpenCV
 RUN apt-get update && apt-get install -y --no-install-recommends git libglib2.0-0 libgl1 ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && git config --system --add safe.directory /cv
+    && git config --system --add safe.directory /cv \
+    && git config --system --add safe.directory /twocam
 WORKDIR /app
 COPY backend/requirements.txt backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt

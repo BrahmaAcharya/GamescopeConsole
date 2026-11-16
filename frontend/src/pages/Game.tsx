@@ -21,6 +21,8 @@ import Check from "./game/Check";
 import Slice from "./game/Slice";
 import Events from "./game/Events";
 import Players from "./game/Players";
+import EdgeKit from "./game/EdgeKit";
+import EdgeProcess from "./game/EdgeProcess";
 
 // Three shapes (the 5 Oct design): a GAME holds footage, calibration, kit colours and its runs; a RUN (sample, full
 // game, clip) is processed; a game made before runs existed keeps the original eight stages.
@@ -75,6 +77,28 @@ export default function GamePage() {
   if (q.error) return <Shell title="Game"><ErrorNote error={q.error} /></Shell>;
   const g = q.data;
   const title = <><b>{g.name}</b>{g.played_on ? ` · ${dateLong(g.played_on)}` : ""}</>;
+
+  if (g.role === "edge") {          // an edge record (CV-TwoCamera): one camera's phone / NVR record
+    const tabs = [["source", "Footage"], ["copy", "Copy"], ["marks", "Whistles"], ["kit", "Kit"], ["process", "Process"], ["activity", "Activity"]];
+    const route: Record<string, string> = { source: "source", copy: "copy", marks: "marks", kit: "kit", process: "process", clips: "process" };
+    return (
+      <Shell title={title} crumbs={<><Link to="/">Games</Link><span>/</span><span className="mono">{g.slug}</span>
+        <span>·</span><span>edge record</span>{g.venue && <><span>·</span><span>{g.venue}</span></>}</>}>
+        <Journey game={g} />
+        <Tabs g={g} tabs={tabs} />
+        <Routes>
+          <Route index element={<Navigate to={`/games/${g.slug}/${route[g.overview.current] || "source"}`} replace />} />
+          <Route path="source" element={<Source game={g} />} />
+          <Route path="copy" element={<Copy game={g} />} />
+          <Route path="marks" element={<Marks game={g} />} />
+          <Route path="kit" element={<EdgeKit game={g} />} />
+          <Route path="process" element={<EdgeProcess game={g} />} />
+          <Route path="activity" element={<GameActivity game={g} />} />
+          <Route path="*" element={<Navigate to={`/games/${g.slug}`} replace />} />
+        </Routes>
+      </Shell>
+    );
+  }
 
   if (g.role === "game") {
     const tabs = [["", "Runs"], ["source", "Footage"], ["copy", "Copy"], ["calibration", "Calibration"], ["kits", "Kit colours"], ["activity", "Activity"]];

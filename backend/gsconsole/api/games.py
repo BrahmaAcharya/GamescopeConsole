@@ -64,13 +64,14 @@ def create_game(body: GameIn, cs=Depends(require_session), s: Session = Depends(
         raise HTTPException(400, "the short id is 2-12 lowercase letters and digits, starting with a letter (it names S3 keys)")
     if s.query(models.Game).filter_by(slug=body.slug).first():
         raise HTTPException(409, f"a game with the short id {body.slug} exists")
-    if body.kind not in (None, "full", "clip"):
-        raise HTTPException(400, "kind is full or clip")
-    if body.kind and len(body.slug) > 9:
+    if body.kind not in (None, "full", "clip", "edge"):
+        raise HTTPException(400, "kind is full, clip or edge")
+    if body.kind in ("full", "clip") and len(body.slug) > 9:
         raise HTTPException(400, "a game's short id is at most 9 characters (its runs add a suffix)")
     env = environment_for(s, body.environment_id or cs.environment_id)
     g = models.Game(**body.model_dump(exclude={"environment_id", "kind"}), environment_id=env.id, created_by=cs.identity.arn,
-                    stage="source", kind=body.kind, role="game" if body.kind else None)
+                    stage="source", kind=body.kind,
+                    role="edge" if body.kind == "edge" else ("game" if body.kind else None))
     s.add(g)
     s.flush()
     audit(s, cs, "game.create", entity="game", entity_id=g.id, game_id=g.id, details=body.model_dump(mode="json"))

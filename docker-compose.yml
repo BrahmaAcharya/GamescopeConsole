@@ -23,6 +23,7 @@ services:
       CONSOLE_CV_HOST: ${CV_REPO:-D:/Gamescope/CV}
     volumes:
       - ${CV_REPO:-D:/Gamescope/CV}:/cv:ro
+      - ${TWOCAM_REPO:-D:/Gamescope/CV-TwoCamera}:/twocam:ro   # an edge record's worker code + boot.sh (twocam-23)
       - console-data:/data
       - ${PULLS_ROOT:-D:/Gamescope/Cobham-19-Sep/cloud}:/pulls:ro
       - ${SLICES_ROOT:-D:/Gamescope/Slices}:/slices

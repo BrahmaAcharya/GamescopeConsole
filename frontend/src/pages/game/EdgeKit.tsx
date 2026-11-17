@@ -16,7 +16,8 @@ export function StepList({ steps }: { steps: any[] }) {
     <ol className="small" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 2 }}>
       {steps.map((s: any, i: number) => (
         <li key={i}><Pill state={s.state === "done" ? "done" : s.state === "failed" ? "failed" : "running"}>{s.state}</Pill>{" "}
-          {s.name}{s.gpu ? " (GPU)" : ""} <span className="muted mono">{s.code}{s.minutes != null ? ` · ${s.minutes} min` : ""}</span></li>
+          {s.name}{s.gpu ? " (GPU)" : ""} <span className="muted mono">{s.code}{s.minutes != null ? ` · ${s.minutes} min` : ""}</span>
+          {s.note && <span className="small"> — {s.note}</span>}</li>
       ))}
     </ol>
   );

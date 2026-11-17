@@ -9,7 +9,7 @@ import pytest
 from moto import mock_aws
 
 from gsconsole import config
-from gsconsole.services import edge
+from gsconsole.services import edge, steplog
 
 FOLDER = "application/vnd.google-apps.folder"
 
@@ -277,3 +277,13 @@ def test_a_process_run_failed_by_one_parked_unit_is_read_again(tmp_db):
         s.flush()
         live = s.query(models.Run).filter(sync._live()).all()
         assert [r.kind for r in live] == ["edge_proc"]
+
+
+def test_the_clip_steps_have_names_and_the_running_one_its_progress():
+    # CV-TwoCamera twocam-29: run_world.sh and the packer print w1-w5 and "at ..." lines
+    tail = ("[2026-11-17 03:31:00] STEP w4 [cpu] the video: 82,792 frames to H.264\n"
+            "[2026-11-17 03:32:00] STEP w4 at 5 % (4,200 of 82,792 frames, about 15 min left)\n"
+            "[2026-11-17 03:33:00] STEP w4 at 10 % (8,300 of 82,792 frames, about 14 min left)\n")
+    assert edge.notes_of(tail) == {"w4": "10 % (8,300 of 82,792 frames, about 14 min left)"}
+    assert all(edge.STEPS[c][0].startswith("Clip: ") for c in ("w1", "w2", "w3", "w4", "w5"))
+    assert [s["step"] for s in steplog.parse(tail)] == ["w4"]          # an "at" line is not a new step

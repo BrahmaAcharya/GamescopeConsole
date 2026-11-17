@@ -64,7 +64,7 @@ export default function EdgeProcess({ game }: { game: any }) {
               <tr key={u.uid} onClick={() => setOpen(u)} style={{ cursor: "pointer" }}>
                 <td className="mono">{u.uid}</td>
                 <td><Pill state={u.state === "lost" ? "warn" : u.state}>{u.state === "lost" ? "lost · waiting for a box" : u.state}{u.attempt > 1 ? ` · try ${u.attempt}` : ""}</Pill></td>
-                <td>{u.state === "running" ? u.step_name : <span className="muted">—</span>}</td>
+                <td>{u.state === "running" ? <>{u.step_name}{u.step_note && <span className="muted small"> — {u.step_note}</span>}</> : <span className="muted">—</span>}</td>
                 <td>{u.minutes ?? "—"}</td>
                 <td className="mono small">{u.instance || "—"}</td>
               </tr>))}</tbody>

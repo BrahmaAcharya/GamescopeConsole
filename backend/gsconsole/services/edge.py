@@ -23,6 +23,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import subprocess
 import tarfile
 from pathlib import Path
@@ -49,7 +50,22 @@ STEPS = {          # code -> (name, gpu?)
     "pc2": ("Cut the kit stretch of the second half", False), "pk": ("Kit groups and their sheet", False),
     "pu": ("Upload the plan and the groups", False), "k0": ("Fetch the kit stretches", False),
     "k1": ("Fit the kit table", False), "ku": ("Upload the kit table", False), "l0": ("Fetch the chunks", False),
-    "l1": ("Link the chunks", False), "l2": ("The viewer clip", False), "lu": ("Upload the clip", False)}
+    "l1": ("Link the chunks", False), "l2": ("The viewer clip (all of it)", False), "lu": ("Upload the clip", False),
+    # the viewer clip's parts (CV-TwoCamera twocam-29: runs/run_world.sh and the packer print them)
+    "w1": ("Clip: the drawn world", False), "w2": ("Clip: the numbers on it", False),
+    "w3": ("Clip: tables and the player card's crops", False), "w4": ("Clip: the video (H.264)", False),
+    "w5": ("Clip: the frame check", False)}
+AT = re.compile(r"\] STEP (\S+) at (.+)$")       # "... STEP w4 at 45 % (37,000 of 82,792 frames, ...)" (twocam-29)
+
+
+def notes_of(log_tail: str | None) -> dict:
+    """{step code: its latest progress note} from a unit's log tail"""
+    out = {}
+    for line in (log_tail or "").splitlines():
+        m = AT.search(line)
+        if m:
+            out[m.group(1)] = m.group(2)[:120]
+    return out
 PRESIGN_S = 6 * 3600
 STALE_S = 600                   # the worker's: a claim whose heartbeat is older than this is free
 
@@ -324,10 +340,12 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
 
 # ── views ───────────────────────────────────────────────────────────────────────────────────────
 
-def step_rows(rows: list) -> list[dict]:
+def step_rows(rows: list, notes: dict | None = None) -> list[dict]:
+    notes = notes or {}
     return [{"code": r.step, "seq": r.seq, "name": STEPS.get(r.step, (r.step, False))[0],
              "gpu": STEPS.get(r.step, ("", False))[1], "state": r.state, "minutes":
-             round(r.duration_s / 60, 1) if r.duration_s is not None else None} for r in rows]
+             round(r.duration_s / 60, 1) if r.duration_s is not None else None,
+             "note": notes.get(r.step) if r.state == "running" else None} for r in rows]
 
 
 def time_left(units: list) -> float | None:
@@ -342,11 +360,15 @@ def time_left(units: list) -> float | None:
 
 def unit_view(s: Session, u, steps: list) -> dict:
     mins = ((u.ended_at - u.started_at).total_seconds() / 60 if u.ended_at and u.started_at else None)
+    if mins is not None and mins < 0:          # a new try started after the last one ended: no time to show yet
+        mins = None
+    notes = notes_of(u.log_tail) if u.state == "running" else {}
     return {"id": u.id, "uid": u.uid, "kind": u.kind, "half": u.window, "state": u.state, "attempt": u.attempt,
             "instance": u.instance_id, "itype": u.itype, "step": u.current_step,
             "step_name": STEPS.get(u.current_step or "", (u.current_step, False))[0],
             "heartbeat": u.heartbeat_at.isoformat() if u.heartbeat_at else None,
-            "minutes": round(mins, 1) if mins is not None else None, "error": u.error, "steps": step_rows(steps)}
+            "minutes": round(mins, 1) if mins is not None else None, "error": u.error, "steps": step_rows(steps, notes),
+            "step_note": notes.get(u.current_step or "")}
 
 
 def groups(store, m: str) -> list[dict]:

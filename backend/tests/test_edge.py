@@ -285,5 +285,5 @@ def test_the_clip_steps_have_names_and_the_running_one_its_progress():
             "[2026-11-17 03:32:00] STEP w4 at 5 % (4,200 of 82,792 frames, about 15 min left)\n"
             "[2026-11-17 03:33:00] STEP w4 at 10 % (8,300 of 82,792 frames, about 14 min left)\n")
     assert edge.notes_of(tail) == {"w4": "10 % (8,300 of 82,792 frames, about 14 min left)"}
-    assert all(edge.STEPS[c][0].startswith("Clip: ") for c in ("w1", "w2", "w3", "w4", "w5"))
+    assert all(edge.STEPS[c][0].startswith("Clip: ") for c in ("w1", "w2", "w3", "w4", "w5")) and "ev" in edge.STEPS
     assert [s["step"] for s in steplog.parse(tail)] == ["w4"]          # an "at" line is not a new step

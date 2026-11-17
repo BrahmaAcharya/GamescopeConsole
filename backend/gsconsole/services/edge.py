@@ -45,7 +45,8 @@ PROCESS_TYPES = ("g5.xlarge", "g4dn.xlarge", "g5.2xlarge", "g6.xlarge")
 STEPS = {          # code -> (name, gpu?)
     "e0": ("Fetch the record", False), "ec": ("Cut the chunk", False), "e1": ("Box table", False),
     "e2": ("Shirt colour", False), "e4": ("Id table", False), "e5": ("Crops", False),
-    "e6": ("Back views + shirt reads", True), "e7": ("Ids (the occlusion chain)", False), "eu": ("Upload the chunk", False),
+    "e6": ("Back views + shirt reads", True), "e7": ("Ids (the occlusion chain)", False),
+    "ev": ("The video piece (beside the chain)", False), "eu": ("Upload the chunk", False),
     "p1": ("The plan from the whistles", False), "pc1": ("Cut the kit stretch of the first half", False),
     "pc2": ("Cut the kit stretch of the second half", False), "pk": ("Kit groups and their sheet", False),
     "pu": ("Upload the plan and the groups", False), "k0": ("Fetch the kit stretches", False),
@@ -442,7 +443,8 @@ def clip_links(store, m: str, plan: dict | None) -> list[dict]:
 
 
 def download_script(clips: list[dict], dest: str) -> str:
-    lines = [f'$root = "{dest}"']
+    # no progress bar: Windows PowerShell 5.1 redraws it per chunk and downloads a large file many times slower
+    lines = ["$ProgressPreference = 'SilentlyContinue'", f'$root = "{dest}"']
     for c in clips:
         if not c["ready"]:
             continue

@@ -60,7 +60,7 @@ export default function EdgeProcess({ game }: { game: any }) {
           {allTypes.map((t) => <label key={t} style={{ display: "flex", gap: 4, alignItems: "center" }}>
             <input type="checkbox" checked={types.includes(t)} onChange={(x) => setPicked(x.target.checked ? allTypes.filter((y) => y === t || types.includes(y)) : types.filter((y) => y !== t))} /> <span className="mono">{t}</span></label>)}
         </div>
-        <p className="muted small">The first boxes up to the on-demand floor are on-demand; the rest are spot wherever any of these types has room, and on-demand where none has. A reclaimed spot box's unit is taken by another box.</p>
+        <p className="muted small">The first boxes up to the on-demand floor are on-demand; the rest are spot, spread one per type and zone (the likeliest to have room first, by AWS's placement score), and on-demand where no spot has room. A reclaimed spot box's unit is taken by another box. An xlarge box runs one unit at a time; a 2xlarge runs the number chosen.</p>
         {p?.notes?.length > 0 && <div className="muted small">Last launch: {p.notes.slice(-4).join(" · ")}</div>}
         {p?.error && <div className={`note ${p.state === "failed" ? "bad" : "warn"} small`}>{p.error}</div>}
         {pr.boot_log && <Code text={pr.boot_log} />}

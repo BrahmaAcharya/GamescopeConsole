@@ -192,6 +192,13 @@ def user_data(env, match: str, mode: str, slots: int = 1) -> str:
             .replace("__SLOTS__", str(int(slots))))
 
 
+def slots_for(itype: str, slots: int) -> int:
+    """units at once on a box of this type (twocam-35): an xlarge (4 CPUs, 16 GB) takes one -- two chunks at once
+    there are tight; a 2xlarge or bigger (8+ CPUs, 32+ GB) takes what was asked"""
+    size = itype.split(".", 1)[-1]
+    return 1 if size in ("large", "xlarge") else max(1, int(slots))
+
+
 def places(ec2, types: list[str]) -> list[tuple[str, str, str]]:
     """[(type, zone, default-VPC subnet)] for every type in every zone that sells it, the types in the order given"""
     vpc = ec2.describe_vpcs(Filters=[{"Name": "is-default", "Values": ["true"]}])["Vpcs"][0]["VpcId"]
@@ -205,9 +212,11 @@ def places(ec2, types: list[str]) -> list[tuple[str, str, str]]:
     return [(t, z, sub_of[z]) for t in types for z in sorted(sub_of) if (t, z) in sells]
 
 
-def spot_order(ec2, where: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
-    """the same places, the cheapest spot price first (unknown prices last; the given order otherwise)"""
-    price = {}
+def spot_order(ec2, where: list[tuple[str, str, str]], target: int = 1) -> list[tuple[str, str, str]]:
+    """the same places for spot, the likeliest to have room first: AWS's spot placement score (1-10) of each type in
+    each zone for `target` boxes, then the cheapest spot price (twocam-35: by price alone all nine spot boxes went to
+    the one cheapest pool, g4dn.xlarge in us-east-1f, and were reclaimed together within 3 minutes)"""
+    price, score = {}, {}
     try:
         r = ec2.describe_spot_price_history(InstanceTypes=sorted({t for t, _, _ in where}),
                                             ProductDescriptions=["Linux/UNIX"], MaxResults=300)
@@ -215,22 +224,40 @@ def spot_order(ec2, where: list[tuple[str, str, str]]) -> list[tuple[str, str, s
             price.setdefault((p["InstanceType"], p["AvailabilityZone"]), float(p["SpotPrice"]))
     except Exception:              # noqa: BLE001 -- no price: the given order
         pass
-    return sorted(where, key=lambda w: (price.get((w[0], w[1]), float("inf")), where.index(w)))
+    try:
+        zone_of = {z["ZoneId"]: z["ZoneName"] for z in ec2.describe_availability_zones()["AvailabilityZones"]}
+        region = ec2.meta.region_name
+        for t in sorted({t for t, _, _ in where}):
+            r = ec2.get_spot_placement_scores(InstanceTypes=[t], TargetCapacity=max(1, int(target)),
+                                              SingleAvailabilityZone=True, RegionNames=[region])
+            for x in r.get("SpotPlacementScores", []):
+                z = zone_of.get(x.get("AvailabilityZoneId"))
+                if z:
+                    score[(t, z)] = int(x["Score"])
+    except Exception:              # noqa: BLE001 -- no scores: the price alone
+        pass
+    return sorted(where, key=lambda w: (-score.get((w[0], w[1]), 0), price.get((w[0], w[1]), float("inf")),
+                                        where.index(w)))
 
 
 def place_boxes(run_one, where: list, spot_where: list, boxes: int, on_demand: int, fill: bool = True) -> dict:
     """THE MIX (the user, 17 Nov: "provisions anywhere possible ... a floor for the on-demand ... a mix of spot and
-    on-demand"): the first `on_demand` boxes on-demand, the rest spot -- each tried over every type and zone in turn
-    (spot: the cheapest first) -- and a spot box nobody has room for is started on-demand when `fill`.
+    on-demand"): the first `on_demand` boxes on-demand, the rest spot -- SPREAD over the spot places (twocam-35): each
+    spot box goes to the place with the fewest of this launch's spot boxes so far, in `spot_where`'s order (the
+    likeliest to have room first), so one reclaim takes a slice of the run, not all of it -- and a spot box nobody has
+    room for is started on-demand when `fill`.
     run_one(type, subnet, spot) -> instance id, or raises a ClientError. A place with no room is not asked again.
     -> {"boxes": [{id, type, zone, market}], "notes": [...]}"""
     from botocore.exceptions import ClientError
     full, got, notes = set(), [], []
+    placed: dict = {}                                  # (type, zone) -> spot boxes placed there in this launch
     for i in range(boxes):
         markets = ["on-demand"] if i < on_demand else (["spot", "on-demand"] if fill else ["spot"])
         done = None
         for mk in markets:
-            for t, z, sn in (spot_where if mk == "spot" else where):
+            order = (sorted(spot_where, key=lambda w: (placed.get((w[0], w[1]), 0), spot_where.index(w)))
+                     if mk == "spot" else where)
+            for t, z, sn in order:
                 if (t, z, mk) in full:
                     continue
                 try:
@@ -243,6 +270,8 @@ def place_boxes(run_one, where: list, spot_where: list, boxes: int, on_demand: i
                     notes.append(f"{mk} {t} in {z}: {code}")
                     continue
                 done = {"id": iid, "type": t, "zone": z, "market": mk}
+                if mk == "spot":
+                    placed[(t, z)] = placed.get((t, z), 0) + 1
                 break
             if done:
                 break
@@ -269,18 +298,23 @@ def launch(env, sess, match: str, mode: str, boxes: int = 1, types: list[str] | 
     where = places(ec2, types)
     if not where:
         raise RuntimeError("no zone of the default VPC sells " + ", ".join(types))
-    spot_where = spot_order(ec2, where) if on_demand < boxes else where
+    spot_where = spot_order(ec2, where, max(1, boxes - on_demand)) if on_demand < boxes else where
     code = push_code(env, sess) if push else None
-    ud = user_data(env, match, mode, slots)
+    uds: dict = {}
     spot_opts = {"MarketType": "spot", "SpotOptions": {"SpotInstanceType": "one-time",
                                                        "InstanceInterruptionBehavior": "terminate"}}
 
     def run_one(t, sn, spot):
-        return fleet._run_instance(env, sess, t, vol_gb, 250, ud, f"gamescope-edge-{mode}", "edge", match,
+        k = slots_for(t, slots)
+        if k not in uds:
+            uds[k] = user_data(env, match, mode, k)
+        return fleet._run_instance(env, sess, t, vol_gb, 250, uds[k], f"gamescope-edge-{mode}", "edge", match,
                                    profile=env.worker_role, market=spot_opts if spot else None, subnet=sn)
     r = place_boxes(run_one, where, spot_where, int(boxes), on_demand, fill)
     if not r["boxes"]:
         raise RuntimeError("no box could be started anywhere: " + "; ".join(r["notes"][-6:]))
+    for b in r["boxes"]:
+        b["slots"] = slots_for(b["type"], slots)
     return {"instance_ids": [b["id"] for b in r["boxes"]], "boxes": r["boxes"], "notes": r["notes"], "code": code}
 
 

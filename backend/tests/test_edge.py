@@ -308,3 +308,13 @@ def test_the_mix_a_floor_on_demand_then_spot_anywhere_then_on_demand_to_fill():
         ("g5.2xlarge", "a", "on-demand"), ("g5.2xlarge", "a", "on-demand")]  # no more spot: on-demand fills
     assert asked.count(("g5.2xlarge", "s-a", True)) == 1                     # a full place is not asked again
     assert not edge.place_boxes(run_one, where, where, boxes=1, on_demand=0, fill=False)["boxes"]
+
+
+def test_spot_boxes_are_spread_over_the_places_and_small_boxes_take_one_unit():
+    # twocam-35: nine spot boxes in one pool were reclaimed together; now one per place, the likeliest first, round
+    where = [("g5.2xlarge", "a", "s-a"), ("g6.2xlarge", "b", "s-b"), ("g4dn.xlarge", "f", "s-f")]
+    r = edge.place_boxes(lambda t, sn, spot: f"i-{t}-{sn}", where, where, boxes=5, on_demand=1)
+    assert [(b["type"], b["zone"], b["market"]) for b in r["boxes"]] == [
+        ("g5.2xlarge", "a", "on-demand"), ("g5.2xlarge", "a", "spot"), ("g6.2xlarge", "b", "spot"),
+        ("g4dn.xlarge", "f", "spot"), ("g5.2xlarge", "a", "spot")]          # round again, in the same order
+    assert [edge.slots_for(t, 2) for t in ("g4dn.xlarge", "g5.xlarge", "g5.2xlarge", "g6.4xlarge")] == [1, 1, 2, 2]

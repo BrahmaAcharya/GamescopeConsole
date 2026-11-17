@@ -287,3 +287,24 @@ def test_the_clip_steps_have_names_and_the_running_one_its_progress():
     assert edge.notes_of(tail) == {"w4": "10 % (8,300 of 82,792 frames, about 14 min left)"}
     assert all(edge.STEPS[c][0].startswith("Clip: ") for c in ("w1", "w2", "w3", "w4", "w5")) and "ev" in edge.STEPS
     assert [s["step"] for s in steplog.parse(tail)] == ["w4"]          # an "at" line is not a new step
+
+
+def test_the_mix_a_floor_on_demand_then_spot_anywhere_then_on_demand_to_fill():
+    # CV-TwoCamera twocam-32: on-demand floor first, then spot over every type and zone, then on-demand for the rest
+    from botocore.exceptions import ClientError
+    where = [("g5.2xlarge", "a", "s-a"), ("g5.2xlarge", "b", "s-b"), ("g6.2xlarge", "a", "s-a")]
+    room = {("g5.2xlarge", "s-a", False): 9, ("g6.2xlarge", "s-a", True): 1}      # (type, subnet, spot) -> boxes left
+    asked = []
+
+    def run_one(t, sn, spot):
+        asked.append((t, sn, spot))
+        if room.get((t, sn, spot), 0) <= 0:
+            raise ClientError({"Error": {"Code": "InsufficientInstanceCapacity"}}, "RunInstances")
+        room[(t, sn, spot)] -= 1
+        return f"i-{len(asked)}"
+    r = edge.place_boxes(run_one, where, where, boxes=4, on_demand=1)
+    assert [(b["type"], b["zone"], b["market"]) for b in r["boxes"]] == [
+        ("g5.2xlarge", "a", "on-demand"), ("g6.2xlarge", "a", "spot"),      # spot found only in the third place
+        ("g5.2xlarge", "a", "on-demand"), ("g5.2xlarge", "a", "on-demand")]  # no more spot: on-demand fills
+    assert asked.count(("g5.2xlarge", "s-a", True)) == 1                     # a full place is not asked again
+    assert not edge.place_boxes(run_one, where, where, boxes=1, on_demand=0, fill=False)["boxes"]

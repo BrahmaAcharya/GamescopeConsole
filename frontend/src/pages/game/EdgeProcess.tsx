@@ -10,8 +10,9 @@ import { StepList, useEdge } from "./EdgeKit";
 export default function EdgeProcess({ game }: { game: any }) {
   const q = useEdge(game.slug);
   const [n, setN] = useState(4);
-  const [itype, setItype] = useState("");
-  const [spot, setSpot] = useState(false);
+  const [floor, setFloor] = useState(1);              // on-demand boxes at least; the rest spot (twocam-32)
+  const [slots, setSlots] = useState(2);              // units at once per box (twocam-32)
+  const [picked, setPicked] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
   const [open, setOpen] = useState<any>(null);
@@ -23,11 +24,13 @@ export default function EdgeProcess({ game }: { game: any }) {
   const p = e.process;
   const units = e.units || [];
   const ready = e.prep?.state === "done" && !!e.labels;
+  const allTypes: string[] = e.types?.process || [];
+  const types = picked ?? allTypes;
   async function launch() {
     setBusy(true); setErr(null);
     try {
-      await post(`/api/games/${game.slug}/edge/process`, { boxes: n, itype: itype || null, spot });
-      say(p && p.state === "running" ? `${n} more box(es) are starting` : `${n} box(es) are starting`, "ok");
+      await post(`/api/games/${game.slug}/edge/process`, { boxes: n, types, on_demand: Math.min(floor, n), slots });
+      say(`${n} box(es) are starting: on-demand up to the floor, spot where there is room, on-demand for the rest`, "ok");
       qc.invalidateQueries({ queryKey: ["edge", game.slug] });
       qc.invalidateQueries({ queryKey: ["game", game.slug] });
     } catch (x) { setErr(x); } finally { setBusy(false); }
@@ -42,16 +45,23 @@ export default function EdgeProcess({ game }: { game: any }) {
             <Stat v={`${pr.done ?? 0} / ${pr.units ?? "?"}`} k="units done" />
             <Stat v={pr.running ?? 0} k="at work" small={pr.lost ? `${pr.lost} lost, waiting for a box` : undefined} />
             <Stat v={e.time_left_min != null ? `${Math.round(e.time_left_min)} min` : "—"} k="time left" small="estimated from the chunks done" />
-            <Stat v={pr.boxes_up ?? "—"} k="boxes up" small={`${(p.instances || []).length} launched in all · ${p.spot ? "spot" : "on-demand"}`} />
+            <Stat v={pr.boxes_up ?? "—"} k="boxes up" small={`${(p.instances || []).length} launched in all` + (p.markets ? ` · ${p.markets.spot} spot, ${p.markets["on-demand"]} on-demand` : ` · ${p.spot ? "spot" : "on-demand"}`)} />
           </div>
         )}
         <div className="row" style={{ gap: 8, alignItems: "end" }}>
           <Field label="Boxes"><input className="input" type="number" min={1} max={48} value={n} onChange={(x) => setN(Math.max(1, parseInt(x.target.value || "1", 10)))} style={{ width: 80 }} /></Field>
-          <Field label="Box type"><select className="input" value={itype} onChange={(x) => setItype(x.target.value)}>
-            {(e.types?.process || []).map((t: string) => <option key={t} value={t}>{t}</option>)}</select></Field>
-          <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={spot} onChange={(x) => setSpot(x.target.checked)} /> spot (cheaper; a reclaimed box's chunk is taken by another)</label>
-          <button className="btn" disabled={!ready || busy || p?.state === "done"} onClick={launch}>{p ? "Add boxes" : "Start"}</button>
+          <Field label="On-demand, at least"><input className="input" type="number" min={0} max={n} value={Math.min(floor, n)} onChange={(x) => setFloor(Math.max(0, parseInt(x.target.value || "0", 10)))} style={{ width: 80 }} /></Field>
+          <Field label="Units at once per box"><select className="input" value={slots} onChange={(x) => setSlots(parseInt(x.target.value, 10))}>
+            {[1, 2, 3].map((k) => <option key={k} value={k}>{k}</option>)}</select></Field>
+          <button className="btn" disabled={!ready || busy || p?.state === "done" || !types.length} onClick={launch}>{p ? "Add boxes" : "Start"}</button>
         </div>
+        <div className="row small" style={{ gap: 10, flexWrap: "wrap" }}>
+          <span className="muted">Box types, tried in this order in every zone (spot: the cheapest first):</span>
+          {allTypes.map((t) => <label key={t} style={{ display: "flex", gap: 4, alignItems: "center" }}>
+            <input type="checkbox" checked={types.includes(t)} onChange={(x) => setPicked(x.target.checked ? allTypes.filter((y) => y === t || types.includes(y)) : types.filter((y) => y !== t))} /> <span className="mono">{t}</span></label>)}
+        </div>
+        <p className="muted small">The first boxes up to the on-demand floor are on-demand; the rest are spot wherever any of these types has room, and on-demand where none has. A reclaimed spot box's unit is taken by another box.</p>
+        {p?.notes?.length > 0 && <div className="muted small">Last launch: {p.notes.slice(-4).join(" · ")}</div>}
         {p?.error && <div className={`note ${p.state === "failed" ? "bad" : "warn"} small`}>{p.error}</div>}
         {pr.boot_log && <Code text={pr.boot_log} />}
         {err && <ErrorNote error={err} />}

@@ -37,7 +37,9 @@ def _run_view(r: models.Run | None) -> dict | None:
         return None
     return {"id": r.id, "kind": r.kind, "state": r.state, "label": r.label, "progress": r.progress or {},
             "instances": (r.params or {}).get("instances", []), "itype": (r.params or {}).get("itype"),
-            "spot": (r.params or {}).get("spot"), "started_at": r.started_at.isoformat() if r.started_at else None,
+            "spot": (r.params or {}).get("spot"), "markets": (r.params or {}).get("markets"),
+            "notes": (r.params or {}).get("notes") or [], "slots": (r.params or {}).get("slots"),
+            "started_at": r.started_at.isoformat() if r.started_at else None,
             "ended_at": r.ended_at.isoformat() if r.ended_at else None, "error": r.error}
 
 
@@ -80,28 +82,37 @@ def get_edge(slug: str, _=Depends(require_session), s: Session = Depends(get_db)
 
 
 class LaunchIn(BaseModel):
-    itype: str | None = None
+    itype: str | None = None             # one type (older pages); `types` is the list, tried in order
+    types: list[str] | None = None
     boxes: int = 1
-    spot: bool = False
+    spot: bool = False                   # older pages: every box spot; `on_demand` is the floor (twocam-32)
+    on_demand: int | None = None
+    slots: int = 2                       # units at once on a process box (twocam-32)
     push_code: bool = True
 
 
 def _launch(s: Session, cs, g, mode: str, body: LaunchIn) -> dict:
     env = environment_for(s, g.environment_id)
     sess = cs.aws(env.region)
-    types = edge.PREP_TYPES if mode == "prep" else edge.PROCESS_TYPES
-    itype = body.itype or types[0]
-    if itype not in types:
-        raise HTTPException(400, "the instance type is one of " + ", ".join(types))
+    allowed = edge.PREP_TYPES if mode == "prep" else edge.PROCESS_TYPES
+    types = list(body.types or ([body.itype] if body.itype else allowed))
+    bad = [t for t in types if t not in allowed]
+    if bad or not types:
+        raise HTTPException(400, "the instance types are among " + ", ".join(allowed))
     n = 1 if mode == "prep" else int(body.boxes)
     if not 1 <= n <= int(env.max_boxes or 48):
         raise HTTPException(400, f"1 to {int(env.max_boxes or 48)} boxes")
+    floor = body.on_demand if body.on_demand is not None else (0 if body.spot else n)
+    slots = 1 if mode == "prep" else max(1, min(int(body.slots), 4))
     try:
-        r = edge.launch(env, sess, g.slug, mode, n, itype, body.spot, push=body.push_code)
+        r = edge.launch(env, sess, g.slug, mode, n, types, floor, slots, push=body.push_code)
     except (ValueError, RuntimeError) as e:
         fail_audit(f"edge.{mode}", cs, e, entity="game", entity_id=g.id, game_id=g.id)
         raise HTTPException(400, boxes.explain(s, sess.client("ec2", region_name=env.region), e)) from e
-    return {"instances": r["instance_ids"], "code": r["code"], "itype": itype, "spot": body.spot, "boxes": n}
+    markets = {m: sum(1 for b in r["boxes"] if b["market"] == m) for m in ("spot", "on-demand")}
+    return {"instances": r["instance_ids"], "boxes_placed": r["boxes"], "notes": r["notes"][-20:], "code": r["code"],
+            "types": types, "itype": r["boxes"][0]["type"], "spot": markets["spot"] > 0, "markets": markets,
+            "on_demand_floor": floor, "slots": slots, "boxes": n}
 
 
 @router.post("/api/games/{slug}/edge/prepare")
@@ -186,7 +197,11 @@ def process(slug: str, body: LaunchIn, cs=Depends(require_session), s: Session =
         live.state = "running"                  # more boxes for a process whose boxes all left: it carries on
     r = _launch(s, cs, g, "process", body)
     if live:
-        live.params = {**(live.params or {}), "instances": [*(live.params or {}).get("instances", []), *r["instances"]]}
+        old = live.params or {}
+        mk = {m: (old.get("markets") or {}).get(m, 0) + r["markets"][m] for m in ("spot", "on-demand")}
+        live.params = {**old, "instances": [*old.get("instances", []), *r["instances"]], "markets": mk,
+                       "boxes_placed": [*old.get("boxes_placed", []), *r["boxes_placed"]],
+                       "notes": r["notes"], "spot": old.get("spot") or r["spot"]}
         live.error = None
         run = live
     else:

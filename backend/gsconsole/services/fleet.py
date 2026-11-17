@@ -476,9 +476,10 @@ sudo -u ubuntu -H bash /home/ubuntu/CV-perf/cloud/match/deliver_box.sh {match} {
 
 
 def _run_instance(env, sess, itype: str, vol_gb: int, throughput: int, user_data: str, name: str, role_tag: str,
-                  match: str = "", profile: str | None = None, market: dict | None = None) -> str:
+                  match: str = "", profile: str | None = None, market: dict | None = None,
+                  subnet: str | None = None) -> str:
     """profile: the instance profile (default the ingest role; an edge box takes the worker role); market: spot
-    options (default on-demand)"""
+    options (default on-demand); subnet: the default-VPC subnet, i.e. the zone (default: EC2 picks)"""
     if not env.image_id:
         raise RuntimeError("no machine image set -- run the environment check")
     ec2 = sess.client("ec2", region_name=env.region)
@@ -499,5 +500,7 @@ def _run_instance(env, sess, itype: str, vol_gb: int, throughput: int, user_data
         kw["KeyName"] = env.key_name
     if market:
         kw["InstanceMarketOptions"] = market
+    if subnet:
+        kw["SubnetId"] = subnet
     r = ec2.run_instances(**kw)
     return r["Instances"][0]["InstanceId"]

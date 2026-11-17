@@ -40,8 +40,12 @@ OPTIONAL = ("meta.json", "run_summary.json")
 ROLES = ("A", "B", "keeper", "official", "other")
 COLOUR_WORDS = ("blue", "navy", "red", "orange", "yellow", "white", "dark", "green", "pink", "sky", "keeper", "black",
                 "grey", "purple", "maroon", "other")
-PREP_TYPES = ("g5.xlarge", "g4dn.xlarge", "g5.2xlarge")
-PROCESS_TYPES = ("g5.xlarge", "g4dn.xlarge", "g5.2xlarge", "g6.xlarge")
+PREP_TYPES = ("g5.xlarge", "g6.xlarge", "g4dn.xlarge", "g5.2xlarge")
+PROCESS_TYPES = ("g5.2xlarge", "g6.2xlarge", "g5.xlarge", "g6.xlarge", "g4dn.2xlarge", "g4dn.xlarge")
+# no capacity of that type there, now: try the next type or zone (CV-TwoCamera twocam-32)
+NO_ROOM = ("InsufficientInstanceCapacity", "InsufficientCapacity", "SpotMaxPriceTooLow", "MaxSpotInstanceCountExceeded",
+           "Unsupported", "UnfulfillableCapacity", "InstanceLimitExceeded", "VcpuLimitExceeded",
+           "InsufficientFreeAddressesInSubnet")
 STEPS = {          # code -> (name, gpu?)
     "e0": ("Fetch the record", False), "ec": ("Cut the chunk", False), "e1": ("Box table", False),
     "e2": ("Shirt colour", False), "e4": ("Id table", False), "e5": ("Crops", False),
@@ -178,30 +182,106 @@ def push_code(env, sess) -> dict:
     return {"key": key, "files": n, "mb": round(len(data) / 2 ** 20, 1), "uploaded": uploaded}
 
 
-def user_data(env, match: str, mode: str) -> str:
+def user_data(env, match: str, mode: str, slots: int = 1) -> str:
     repo = config.twocam_repo()
     if repo is None:
         raise RuntimeError("no CV-TwoCamera checkout: its cloud/boot.sh is the boxes' user-data")
     text = (repo / "cloud" / "boot.sh").read_text(encoding="utf-8")
     return (text.replace("__BUCKET__", env.bucket).replace("__REGION__", env.region).replace("__MATCH__", match)
-            .replace("__MODE__", mode).replace("__PREFIX__", (env.store_prefix or "matches").strip("/")))
+            .replace("__MODE__", mode).replace("__PREFIX__", (env.store_prefix or "matches").strip("/"))
+            .replace("__SLOTS__", str(int(slots))))
 
 
-def launch(env, sess, match: str, mode: str, boxes: int = 1, itype: str = "g5.xlarge", spot: bool = False,
-           vol_gb: int = 150, push: bool = True) -> dict:
+def places(ec2, types: list[str]) -> list[tuple[str, str, str]]:
+    """[(type, zone, default-VPC subnet)] for every type in every zone that sells it, the types in the order given"""
+    vpc = ec2.describe_vpcs(Filters=[{"Name": "is-default", "Values": ["true"]}])["Vpcs"][0]["VpcId"]
+    subs = ec2.describe_subnets(Filters=[{"Name": "vpc-id", "Values": [vpc]}])["Subnets"]
+    sub_of = {}
+    for sn in sorted(subs, key=lambda x: x["AvailabilityZone"]):
+        sub_of.setdefault(sn["AvailabilityZone"], sn["SubnetId"])
+    offers = ec2.describe_instance_type_offerings(LocationType="availability-zone",
+                                                  Filters=[{"Name": "instance-type", "Values": list(types)}])
+    sells = {(o["InstanceType"], o["Location"]) for o in offers["InstanceTypeOfferings"]}
+    return [(t, z, sub_of[z]) for t in types for z in sorted(sub_of) if (t, z) in sells]
+
+
+def spot_order(ec2, where: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """the same places, the cheapest spot price first (unknown prices last; the given order otherwise)"""
+    price = {}
+    try:
+        r = ec2.describe_spot_price_history(InstanceTypes=sorted({t for t, _, _ in where}),
+                                            ProductDescriptions=["Linux/UNIX"], MaxResults=300)
+        for p in r.get("SpotPriceHistory", []):
+            price.setdefault((p["InstanceType"], p["AvailabilityZone"]), float(p["SpotPrice"]))
+    except Exception:              # noqa: BLE001 -- no price: the given order
+        pass
+    return sorted(where, key=lambda w: (price.get((w[0], w[1]), float("inf")), where.index(w)))
+
+
+def place_boxes(run_one, where: list, spot_where: list, boxes: int, on_demand: int, fill: bool = True) -> dict:
+    """THE MIX (the user, 17 Nov: "provisions anywhere possible ... a floor for the on-demand ... a mix of spot and
+    on-demand"): the first `on_demand` boxes on-demand, the rest spot -- each tried over every type and zone in turn
+    (spot: the cheapest first) -- and a spot box nobody has room for is started on-demand when `fill`.
+    run_one(type, subnet, spot) -> instance id, or raises a ClientError. A place with no room is not asked again.
+    -> {"boxes": [{id, type, zone, market}], "notes": [...]}"""
+    from botocore.exceptions import ClientError
+    full, got, notes = set(), [], []
+    for i in range(boxes):
+        markets = ["on-demand"] if i < on_demand else (["spot", "on-demand"] if fill else ["spot"])
+        done = None
+        for mk in markets:
+            for t, z, sn in (spot_where if mk == "spot" else where):
+                if (t, z, mk) in full:
+                    continue
+                try:
+                    iid = run_one(t, sn, mk == "spot")
+                except ClientError as e:
+                    code = e.response.get("Error", {}).get("Code", "")
+                    if code not in NO_ROOM:
+                        raise
+                    full.add((t, z, mk))
+                    notes.append(f"{mk} {t} in {z}: {code}")
+                    continue
+                done = {"id": iid, "type": t, "zone": z, "market": mk}
+                break
+            if done:
+                break
+        if done:
+            got.append(done)
+        else:
+            notes.append(f"box {i + 1}: no room in any type or zone")
+    return {"boxes": got, "notes": notes}
+
+
+def launch(env, sess, match: str, mode: str, boxes: int = 1, types: list[str] | None = None,
+           on_demand: int | None = None, slots: int = 1, vol_gb: int = 150, push: bool = True, fill: bool = True) -> dict:
     """`boxes` GPU boxes of the fleet's image with the WORKER role (it reads code/*, reads and writes matches/*),
-    each running CV-TwoCamera's boot.sh; they shut down (and so terminate) when the worker leaves"""
+    each running CV-TwoCamera's boot.sh with `slots` units at once; they shut down (and so terminate) when the worker
+    leaves. Placed by place_boxes over `types` (in order) and every zone that sells them: `on_demand` boxes
+    on-demand (all of them when None), the rest spot."""
     if mode not in ("prep", "process"):
         raise ValueError("mode is prep or process")
     if not env.worker_role:
         raise RuntimeError("no worker role in the environment -- run the environment check")
+    types = list(types or (PREP_TYPES[:1] if mode == "prep" else PROCESS_TYPES[:1]))
+    on_demand = boxes if on_demand is None else max(0, min(int(on_demand), boxes))
+    ec2 = sess.client("ec2", region_name=env.region)
+    where = places(ec2, types)
+    if not where:
+        raise RuntimeError("no zone of the default VPC sells " + ", ".join(types))
+    spot_where = spot_order(ec2, where) if on_demand < boxes else where
     code = push_code(env, sess) if push else None
-    ud = user_data(env, match, mode)
-    market = ({"MarketType": "spot", "SpotOptions": {"SpotInstanceType": "one-time",
-                                                     "InstanceInterruptionBehavior": "terminate"}} if spot else None)
-    ids = [fleet._run_instance(env, sess, itype, vol_gb, 250, ud, f"gamescope-edge-{mode}", "edge", match,
-                               profile=env.worker_role, market=market) for _ in range(int(boxes))]
-    return {"instance_ids": ids, "code": code}
+    ud = user_data(env, match, mode, slots)
+    spot_opts = {"MarketType": "spot", "SpotOptions": {"SpotInstanceType": "one-time",
+                                                       "InstanceInterruptionBehavior": "terminate"}}
+
+    def run_one(t, sn, spot):
+        return fleet._run_instance(env, sess, t, vol_gb, 250, ud, f"gamescope-edge-{mode}", "edge", match,
+                                   profile=env.worker_role, market=spot_opts if spot else None, subnet=sn)
+    r = place_boxes(run_one, where, spot_where, int(boxes), on_demand, fill)
+    if not r["boxes"]:
+        raise RuntimeError("no box could be started anywhere: " + "; ".join(r["notes"][-6:]))
+    return {"instance_ids": [b["id"] for b in r["boxes"]], "boxes": r["boxes"], "notes": r["notes"], "code": code}
 
 
 # ── the units in the hub -> rows ────────────────────────────────────────────────────────────────

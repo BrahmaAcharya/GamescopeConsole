@@ -56,6 +56,7 @@ STEPS = {          # code -> (name, gpu?)
     "pu": ("Upload the plan and the groups", False), "k0": ("Fetch the kit stretches", False),
     "k1": ("Fit the kit table", False), "ku": ("Upload the kit table", False), "l0": ("Fetch the chunks", False),
     "l1": ("Link the chunks", False), "l2": ("The viewer clip (all of it)", False), "lu": ("Upload the clip", False),
+    "lv": ("A chunk's missing video piece, cut here", False),     # beside l1 (CV-TwoCamera twocam-37)
     # the viewer clip's parts (CV-TwoCamera twocam-29: runs/run_world.sh and the packer print them)
     "w1": ("Clip: the drawn world", False), "w2": ("Clip: the numbers on it", False),
     "w3": ("Clip: tables and the player card's crops", False), "w4": ("Clip: the video (H.264)", False),

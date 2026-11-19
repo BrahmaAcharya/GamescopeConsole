@@ -178,8 +178,14 @@ def test_the_journey_through_the_api(signed_in):
     r = c.post("/api/games/c14e/edge/process", json={"boxes": 2, "spot": True, "push_code": False})
     assert r.status_code == 200, r.text
     assert len(r.json()["instances"]) == 2 and r.json()["kind"] == "edge_proc"
-    r2 = c.post("/api/games/c14e/edge/process", json={"boxes": 1, "push_code": False})
+    every = ["no_read_on_official", "hand_back_on_return", "hand_back_colour_guard", "unread_to_stronger_join"]
+    rules = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/rules.json")["Body"].read())
+    assert rules == {"occlusion": every, "slow_link": True} == r.json()["rules"]      # the page said nothing: all
+    r2 = c.post("/api/games/c14e/edge/process", json={"boxes": 1, "push_code": False, "rules": [], "slow_link": False})
     assert r2.json()["id"] == r.json()["id"] and len(r2.json()["instances"]) == 3          # more boxes, one run
+    rules = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/rules.json")["Body"].read())
+    assert rules == {"occlusion": every, "slow_link": True} == r2.json()["rules"]     # ... under the match's rules
+    assert [x["name"] for x in c.get("/api/games/c14e/edge").json()["occ_rules"]] == every
     # the process boxes' work: the kit and one chunk done, one running
     for uid in ("kit", "edge/h1/c01"):
         _put(s3, f"c14e/units/{uid}/status.json", {"state": "done", "claim": 1, "step": "STEP eu done",
@@ -214,6 +220,14 @@ def test_the_journey_through_the_api(signed_in):
     assert [(x["clip"], x["ready"]) for x in cl["clips"]] == [("c14e_h1", True), ("c14e_h2", False)]
     assert cl["clips"][0]["files"] == ["players.json", "video.mp4"]
     assert 'Invoke-WebRequest -Uri "https://' in cl["script"] and '-OutFile "$root\\c14e_h1\\video.mp4"' in cl["script"]
+
+
+def test_the_rules_file_of_a_process_run():
+    assert edge.rules_doc(None, None) == {"occlusion": [n for n, _ in edge.OCC_RULES], "slow_link": True}
+    assert edge.rules_doc(["unread_to_stronger_join", "no_read_on_official"], False) == \
+        {"occlusion": ["no_read_on_official", "unread_to_stronger_join"], "slow_link": False}   # in the chain's order
+    with pytest.raises(ValueError, match="no such occlusion rule: hand_back"):
+        edge.rules_doc(["hand_back"], True)
 
 
 def test_not_an_edge_record(signed_in):

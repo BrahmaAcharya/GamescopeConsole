@@ -46,6 +46,27 @@ PROCESS_TYPES = ("g5.2xlarge", "g6.2xlarge", "g5.xlarge", "g6.xlarge", "g4dn.2xl
 NO_ROOM = ("InsufficientInstanceCapacity", "InsufficientCapacity", "SpotMaxPriceTooLow", "MaxSpotInstanceCountExceeded",
            "Unsupported", "UnfulfillableCapacity", "InstanceLimitExceeded", "VcpuLimitExceeded",
            "InsufficientFreeAddressesInSubnet")
+# THE OCCLUSION RULES a process run can turn on (CV-TwoCamera occlusion/rules.py, twocam-40: off by default in the
+# chain, a switch each). The Process page writes them with the slow link to <m>/edge/rules.json at the run's first
+# launch; the worker sets them on every chunk and on the link, and checks the names against the chain's own list.
+OCC_RULES = (
+    ("no_read_on_official", "An official carries no number"),
+    ("hand_back_on_return", "The hand-over ends when the lost box comes back"),
+    ("hand_back_colour_guard", "The colour guard on the hand-back"),
+    ("unread_to_stronger_join", "An unread piece goes with the stronger join"),
+)
+
+
+def rules_doc(names: list[str] | None, slow_link: bool | None) -> dict:
+    """the match's rules.json: every rule and the slow link unless the page says otherwise"""
+    known = [n for n, _ in OCC_RULES]
+    on = known if names is None else list(names)
+    bad = [x for x in on if x not in known]
+    if bad:
+        raise ValueError("no such occlusion rule: " + ", ".join(bad))
+    return {"occlusion": [n for n in known if n in on], "slow_link": True if slow_link is None else bool(slow_link)}
+
+
 STEPS = {          # code -> (name, gpu?)
     "e0": ("Fetch the record", False), "ec": ("Cut the chunk", False), "e1": ("Box table", False),
     "e2": ("Shirt colour", False), "e4": ("Id table", False), "e5": ("Crops", False),

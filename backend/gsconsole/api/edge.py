@@ -39,6 +39,7 @@ def _run_view(r: models.Run | None) -> dict | None:
             "instances": (r.params or {}).get("instances", []), "itype": (r.params or {}).get("itype"),
             "spot": (r.params or {}).get("spot"), "markets": (r.params or {}).get("markets"),
             "notes": (r.params or {}).get("notes") or [], "slots": (r.params or {}).get("slots"),
+            "rules": (r.params or {}).get("rules"),
             "started_at": r.started_at.isoformat() if r.started_at else None,
             "ended_at": r.ended_at.isoformat() if r.ended_at else None, "error": r.error}
 
@@ -78,6 +79,7 @@ def get_edge(slug: str, _=Depends(require_session), s: Session = Depends(get_db)
                                 for h in plan.get("halves", [])], "kit_stretches": plan.get("kit_stretches")} if plan else None,
             "labels": g.kits if isinstance(g.kits, dict) and "groups" in g.kits else None,
             "types": {"prep": list(edge.PREP_TYPES), "process": list(edge.PROCESS_TYPES)},
+            "occ_rules": [{"name": n, "label": t} for n, t in edge.OCC_RULES],
             "roles": list(edge.ROLES), "colour_words": list(edge.COLOUR_WORDS)}
 
 
@@ -89,6 +91,8 @@ class LaunchIn(BaseModel):
     on_demand: int | None = None
     slots: int = 2                       # units at once on a process box (twocam-32)
     push_code: bool = True
+    rules: list[str] | None = None       # the occlusion rules on (twocam-40); None = all of them
+    slow_link: bool | None = None        # the number steps once over the half; None = yes
 
 
 def _launch(s: Session, cs, g, mode: str, body: LaunchIn) -> dict:
@@ -193,9 +197,19 @@ def process(slug: str, body: LaunchIn, cs=Depends(require_session), s: Session =
     if not (isinstance(g.kits, dict) and "groups" in g.kits):
         raise HTTPException(409, "label the kit groups first (the Kit tab)")
     live = next((r for r in _runs(s, g, "edge_proc") if r.state in ("planned", "running", "failed")), None)
+    rules = None
+    if live is None:            # the match's rules, once, before its first boxes (twocam-40); more boxes keep them
+        try:
+            rules = edge.rules_doc(body.rules, body.slow_link)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        env = environment_for(s, g.environment_id)
+        cv.hub_store(env, cs.aws(env.region)).put_bytes(f"{g.slug}/edge/rules.json", json.dumps(rules, indent=1).encode())
     if live is not None and live.state == "failed":
         live.state = "running"                  # more boxes for a process whose boxes all left: it carries on
     r = _launch(s, cs, g, "process", body)
+    if rules is not None:
+        r["rules"] = rules
     if live:
         old = live.params or {}
         mk = {m: (old.get("markets") or {}).get(m, 0) + r["markets"][m] for m in ("spot", "on-demand")}

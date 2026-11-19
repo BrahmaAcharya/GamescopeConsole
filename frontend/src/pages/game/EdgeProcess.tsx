@@ -13,6 +13,8 @@ export default function EdgeProcess({ game }: { game: any }) {
   const [floor, setFloor] = useState(1);              // on-demand boxes at least; the rest spot (twocam-32)
   const [slots, setSlots] = useState(2);              // units at once per box (twocam-32)
   const [picked, setPicked] = useState<string[] | null>(null);
+  const [rulesOn, setRulesOn] = useState<string[] | null>(null);   // the occlusion rules (twocam-40): all by default
+  const [slow, setSlow] = useState(true);                           // the number steps over the whole half
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
   const [open, setOpen] = useState<any>(null);
@@ -26,10 +28,14 @@ export default function EdgeProcess({ game }: { game: any }) {
   const ready = e.prep?.state === "done" && !!e.labels;
   const allTypes: string[] = e.types?.process || [];
   const types = picked ?? allTypes;
+  const allRules: { name: string; label: string }[] = e.occ_rules || [];
+  const on = rulesOn ?? allRules.map((r) => r.name);
+  const ruleLabel = (k: string) => allRules.find((r) => r.name === k)?.label || k;
   async function launch() {
     setBusy(true); setErr(null);
     try {
-      await post(`/api/games/${game.slug}/edge/process`, { boxes: n, types, on_demand: Math.min(floor, n), slots });
+      await post(`/api/games/${game.slug}/edge/process`, { boxes: n, types, on_demand: Math.min(floor, n), slots,
+        rules: on, slow_link: slow });     // (the rules count at the first launch only: more boxes keep the match's)
       say(`${n} box(es) are starting: on-demand up to the floor, spot where there is room, on-demand for the rest`, "ok");
       qc.invalidateQueries({ queryKey: ["edge", game.slug] });
       qc.invalidateQueries({ queryKey: ["game", game.slug] });
@@ -60,6 +66,21 @@ export default function EdgeProcess({ game }: { game: any }) {
           {allTypes.map((t) => <label key={t} style={{ display: "flex", gap: 4, alignItems: "center" }}>
             <input type="checkbox" checked={types.includes(t)} onChange={(x) => setPicked(x.target.checked ? allTypes.filter((y) => y === t || types.includes(y)) : types.filter((y) => y !== t))} /> <span className="mono">{t}</span></label>)}
         </div>
+        {!p ? (
+          <div className="small" style={{ display: "grid", gap: 4 }}>
+            <span className="muted">The match's rules, fixed when it starts (CV-TwoCamera occlusion/rules.py):</span>
+            <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+              {allRules.map((r) => <label key={r.name} style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                <input type="checkbox" checked={on.includes(r.name)} onChange={(x) => setRulesOn(x.target.checked ? allRules.map((y) => y.name).filter((y) => y === r.name || on.includes(y)) : on.filter((y) => y !== r.name))} /> {r.label}</label>)}
+            </div>
+            <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <input type="checkbox" checked={slow} onChange={(x) => setSlow(x.target.checked)} /> The numbers over the whole half (the slow link: about 40 min a half, estimated; off: about 1 min)</label>
+          </div>
+        ) : (
+          <div className="muted small">{p.rules
+            ? <>Rules: {p.rules.occlusion.length ? p.rules.occlusion.map(ruleLabel).join(" · ") : "no occlusion rule"}; the link {p.rules.slow_link ? "slow (the numbers over the whole half)" : "fast"}.</>
+            : "Rules: none recorded (started before 19 Nov): every occlusion rule off, the fast link."}</div>
+        )}
         <p className="muted small">The first boxes up to the on-demand floor are on-demand; the rest are spot, spread one per type and zone (the likeliest to have room first, by AWS's placement score), and on-demand where no spot has room. A reclaimed spot box's unit is taken by another box. An xlarge box runs one unit at a time; a 2xlarge runs the number chosen.</p>
         {p?.notes?.length > 0 && <div className="muted small">Last launch: {p.notes.slice(-4).join(" · ")}</div>}
         {p?.error && <div className={`note ${p.state === "failed" ? "bad" : "warn"} small`}>{p.error}</div>}

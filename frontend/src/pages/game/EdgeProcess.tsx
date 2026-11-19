@@ -74,7 +74,7 @@ export default function EdgeProcess({ game }: { game: any }) {
                 <input type="checkbox" checked={on.includes(r.name)} onChange={(x) => setRulesOn(x.target.checked ? allRules.map((y) => y.name).filter((y) => y === r.name || on.includes(y)) : on.filter((y) => y !== r.name))} /> {r.label}</label>)}
             </div>
             <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
-              <input type="checkbox" checked={slow} onChange={(x) => setSlow(x.target.checked)} /> The numbers over the whole half (the slow link: about 40 min a half, estimated; off: about 1 min)</label>
+              <input type="checkbox" checked={slow} onChange={(x) => setSlow(x.target.checked)} /> The numbers over the whole half (the slow link: about 2-3 min a half, estimated; off: about 1 min)</label>
           </div>
         ) : (
           <div className="muted small">{p.rules

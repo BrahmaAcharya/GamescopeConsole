@@ -178,6 +178,7 @@ def test_the_journey_through_the_api(signed_in):
     r = c.post("/api/games/c14e/edge/process", json={"boxes": 2, "spot": True, "push_code": False})
     assert r.status_code == 200, r.text
     assert len(r.json()["instances"]) == 2 and r.json()["kind"] == "edge_proc"
+    assert r.json()["launched"] == {"boxes": 2, "asked": 2, "need": 4}      # the kit and three chunks (twocam-43)
     every = ["no_read_on_official", "hand_back_on_return", "hand_back_colour_guard", "unread_to_stronger_join"]
     rules = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/rules.json")["Body"].read())
     assert rules == {"occlusion": every, "slow_link": True} == r.json()["rules"]      # the page said nothing: all
@@ -210,6 +211,11 @@ def test_the_journey_through_the_api(signed_in):
     assert by["edge/h2/c01"]["state"] == "lost" and e["process"]["progress"]["lost"] == 1
     assert by["edge/h1/c02"]["step_name"] == "Back views + shirt reads" and by["edge/h1/c01"]["minutes"] == 50.0
     assert e["process"]["progress"]["done"] == 2 and e["time_left_min"] == 200.0          # 50 min x 4 left / 1 box
+    # twocam-43: a new box could take only the lost chunk (c02 is at work; the links wait for their chunks)
+    assert e["open_units"] == 1
+    r3 = c.post("/api/games/c14e/edge/process", json={"boxes": 5, "push_code": False})
+    assert r3.status_code == 200, r3.text
+    assert r3.json()["launched"] == {"boxes": 1, "asked": 5, "need": 1}
     g = c.get("/api/games/c14e").json()
     st = {x["key"]: x["state"] for x in g["overview"]["stages"]}
     assert st == {"source": "done", "copy": "done", "marks": "done", "kit": "done", "process": "now", "clips": "todo"}
@@ -333,3 +339,26 @@ def test_spot_boxes_are_spread_over_the_places_and_small_boxes_take_one_unit():
         ("g5.2xlarge", "a", "on-demand"), ("g5.2xlarge", "a", "spot"), ("g6.2xlarge", "b", "spot"),
         ("g4dn.xlarge", "f", "spot"), ("g5.2xlarge", "a", "spot")]          # round again, in the same order
     assert [edge.slots_for(t, 2) for t in ("g4dn.xlarge", "g5.xlarge", "g5.2xlarge", "g6.4xlarge")] == [1, 1, 2, 2]
+
+
+def test_no_more_slots_than_units_to_run():
+    # twocam-43: cob1403 (20 Nov) started 18 boxes for 20 units; seven found nothing and waited 15 min each
+    where = [("g5.2xlarge", "a", "s-a"), ("g4dn.xlarge", "f", "s-f")]
+    two = lambda t: edge.slots_for(t, 2)                                   # noqa: E731
+    r = edge.place_boxes(lambda t, sn, spot: f"i-{t}-{sn}", where, where, boxes=6, on_demand=6, slots_of=two, need=3)
+    assert [b["type"] for b in r["boxes"]] == ["g5.2xlarge", "g5.2xlarge"]          # 2 + 2 slots take 3 units
+    assert "2 box(es) take all 3 unit(s) there are to run: the other 4 not started" in r["notes"]
+    r = edge.place_boxes(lambda t, sn, spot: f"i-{t}-{sn}", where[1:], where[1:], boxes=6, on_demand=6, slots_of=two,
+                         need=3)
+    assert len(r["boxes"]) == 3                                                      # an xlarge takes one unit
+    assert len(edge.place_boxes(lambda t, sn, spot: "i", where, where, boxes=4, on_demand=4)["boxes"]) == 4  # no need
+    plan = {"kit_fit": True, "halves": [
+        {"name": "h1", "clip": "x_h1", "chunks": [{"name": "c01", "frames": [0, 9]}, {"name": "c02", "frames": [10, 19]}]},
+        {"name": "h2", "clip": "x_h2", "chunks": [{"name": "c01", "frames": [30, 39]}]}]}
+    assert edge.open_units(plan, {}) == 4                                            # the kit, three chunks; no link
+    assert edge.open_units(plan, {"kit": "done", "edge/h1/c01": "done", "edge/h1/c02": "running",
+                                  "edge/h2/c01": "lost"}) == 1                       # the lost chunk only
+    assert edge.open_units(plan, {"kit": "done", "edge/h1/c01": "done", "edge/h1/c02": "done",
+                                  "edge/h2/c01": "failed"}) == 2                     # link/h1 now, and the failed one
+    assert edge.open_units(plan, {u: "done" for u in ("kit", "edge/h1/c01", "edge/h1/c02", "edge/h2/c01", "link/h1",
+                                                      "link/h2")}) == 0

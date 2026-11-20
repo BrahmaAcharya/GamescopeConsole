@@ -75,6 +75,8 @@ def get_edge(slug: str, _=Depends(require_session), s: Session = Depends(get_db)
             "prep": _run_view(prep), "process": _run_view(proc),
             "units": [u for u in units if u["run"] == "edge_proc"], "prep_units": [u for u in units if u["run"] == "edge_prep"],
             "time_left_min": edge.time_left([u for u in units if u["run"] == "edge_proc"]),
+            "open_units": edge.open_units(plan, {u["uid"]: u["state"] for u in units if u["run"] == "edge_proc"})
+            if plan else None,                       # what a new box could take (twocam-43): no more slots are started
             "plan": {"halves": [{"name": h["name"], "window": h["window"], "chunks": len(h["chunks"]), "clip": h["clip"]}
                                 for h in plan.get("halves", [])], "kit_stretches": plan.get("kit_stretches")} if plan else None,
             "labels": g.kits if isinstance(g.kits, dict) and "groups" in g.kits else None,
@@ -95,7 +97,7 @@ class LaunchIn(BaseModel):
     slow_link: bool | None = None        # the number steps once over the half; None = yes
 
 
-def _launch(s: Session, cs, g, mode: str, body: LaunchIn) -> dict:
+def _launch(s: Session, cs, g, mode: str, body: LaunchIn, need: int | None = None) -> dict:
     env = environment_for(s, g.environment_id)
     sess = cs.aws(env.region)
     allowed = edge.PREP_TYPES if mode == "prep" else edge.PROCESS_TYPES
@@ -109,14 +111,14 @@ def _launch(s: Session, cs, g, mode: str, body: LaunchIn) -> dict:
     floor = body.on_demand if body.on_demand is not None else (0 if body.spot else n)
     slots = 1 if mode == "prep" else max(1, min(int(body.slots), 4))
     try:
-        r = edge.launch(env, sess, g.slug, mode, n, types, floor, slots, push=body.push_code)
+        r = edge.launch(env, sess, g.slug, mode, n, types, floor, slots, push=body.push_code, need=need)
     except (ValueError, RuntimeError) as e:
         fail_audit(f"edge.{mode}", cs, e, entity="game", entity_id=g.id, game_id=g.id)
         raise HTTPException(400, boxes.explain(s, sess.client("ec2", region_name=env.region), e)) from e
     markets = {m: sum(1 for b in r["boxes"] if b["market"] == m) for m in ("spot", "on-demand")}
     return {"instances": r["instance_ids"], "boxes_placed": r["boxes"], "notes": r["notes"][-20:], "code": r["code"],
             "types": types, "itype": r["boxes"][0]["type"], "spot": markets["spot"] > 0, "markets": markets,
-            "on_demand_floor": floor, "slots": slots, "boxes": n}
+            "on_demand_floor": floor, "slots": slots, "boxes": len(r["boxes"]), "asked": n, "need": need}
 
 
 @router.post("/api/games/{slug}/edge/prepare")
@@ -197,6 +199,12 @@ def process(slug: str, body: LaunchIn, cs=Depends(require_session), s: Session =
     if not (isinstance(g.kits, dict) and "groups" in g.kits):
         raise HTTPException(409, "label the kit groups first (the Kit tab)")
     live = next((r for r in _runs(s, g, "edge_proc") if r.state in ("planned", "running", "failed")), None)
+    # no more slots than units a new box could take (twocam-43): the live run's units as last seen, else all waiting
+    states = {u.uid: u.state for u in s.query(models.Unit).filter_by(run_id=live.id)} if live is not None else {}
+    need = edge.open_units(g.plan, states) if g.plan else None
+    if need == 0:
+        raise HTTPException(409, "nothing for a new box to take: every unit is done or at work on a box (a half's link "
+                                 "starts on the box that ends its last chunk)")
     rules = None
     if live is None:            # the match's rules, once, before its first boxes (twocam-40); more boxes keep them
         try:
@@ -207,7 +215,7 @@ def process(slug: str, body: LaunchIn, cs=Depends(require_session), s: Session =
         cv.hub_store(env, cs.aws(env.region)).put_bytes(f"{g.slug}/edge/rules.json", json.dumps(rules, indent=1).encode())
     if live is not None and live.state == "failed":
         live.state = "running"                  # more boxes for a process whose boxes all left: it carries on
-    r = _launch(s, cs, g, "process", body)
+    r = _launch(s, cs, g, "process", body, need=need)
     if rules is not None:
         r["rules"] = rules
     if live:
@@ -225,7 +233,7 @@ def process(slug: str, body: LaunchIn, cs=Depends(require_session), s: Session =
         s.add(run)
     s.flush()
     audit(s, cs, "edge.process", entity="run", entity_id=run.id, game_id=g.id, details=r)
-    return _run_view(run)
+    return {**_run_view(run), "launched": {k: r.get(k) for k in ("boxes", "asked", "need")}}
 
 
 @router.get("/api/games/{slug}/edge/clips")

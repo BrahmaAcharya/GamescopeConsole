@@ -34,9 +34,11 @@ export default function EdgeProcess({ game }: { game: any }) {
   async function launch() {
     setBusy(true); setErr(null);
     try {
-      await post(`/api/games/${game.slug}/edge/process`, { boxes: n, types, on_demand: Math.min(floor, n), slots,
-        rules: on, slow_link: slow });     // (the rules count at the first launch only: more boxes keep the match's)
-      say(`${n} box(es) are starting: on-demand up to the floor, spot where there is room, on-demand for the rest`, "ok");
+      const r: any = await post(`/api/games/${game.slug}/edge/process`, { boxes: n, types, on_demand: Math.min(floor, n),
+        slots, rules: on, slow_link: slow });     // (the rules count at the first launch only: more boxes keep the match's)
+      const started = r?.launched?.boxes ?? n;   // twocam-43: no more slots than units to run
+      say(`${started} box(es) are starting` + (started < n ? ` (of ${n} asked: they take every unit there is to run)` : "")
+        + ": on-demand up to the floor, spot where there is room, on-demand for the rest", "ok");
       qc.invalidateQueries({ queryKey: ["edge", game.slug] });
       qc.invalidateQueries({ queryKey: ["game", game.slug] });
     } catch (x) { setErr(x); } finally { setBusy(false); }
@@ -61,6 +63,8 @@ export default function EdgeProcess({ game }: { game: any }) {
             {[1, 2, 3].map((k) => <option key={k} value={k}>{k}</option>)}</select></Field>
           <button className="btn" disabled={!ready || busy || p?.state === "done" || !types.length} onClick={launch}>{p ? "Add boxes" : "Start"}</button>
         </div>
+        {e.open_units != null && <div className="muted small">{e.open_units} unit(s) for a new box to take now
+          {e.open_units > 0 ? ` -- ${Math.ceil(e.open_units / slots)} box(es) at ${slots} at a time take them all (an xlarge takes one); more are not started` : ""}.</div>}
         <div className="row small" style={{ gap: 10, flexWrap: "wrap" }}>
           <span className="muted">Box types, tried in this order in every zone (spot: the cheapest first):</span>
           {allTypes.map((t) => <label key={t} style={{ display: "flex", gap: 4, alignItems: "center" }}>

@@ -262,18 +262,26 @@ def spot_order(ec2, where: list[tuple[str, str, str]], target: int = 1) -> list[
                                         where.index(w)))
 
 
-def place_boxes(run_one, where: list, spot_where: list, boxes: int, on_demand: int, fill: bool = True) -> dict:
+def place_boxes(run_one, where: list, spot_where: list, boxes: int, on_demand: int, fill: bool = True,
+                slots_of=None, need: int | None = None) -> dict:
     """THE MIX (the user, 17 Nov: "provisions anywhere possible ... a floor for the on-demand ... a mix of spot and
     on-demand"): the first `on_demand` boxes on-demand, the rest spot -- SPREAD over the spot places (twocam-35): each
     spot box goes to the place with the fewest of this launch's spot boxes so far, in `spot_where`'s order (the
     likeliest to have room first), so one reclaim takes a slice of the run, not all of it -- and a spot box nobody has
     room for is started on-demand when `fill`.
     run_one(type, subnet, spot) -> instance id, or raises a ClientError. A place with no room is not asked again.
+    NO MORE SLOTS THAN UNITS (twocam-43): with `need` (the units a new box could take) the launch stops once the boxes
+    placed have that many slots (`slots_of(type)`): on cob1403 seven of eighteen boxes found nothing and waited.
     -> {"boxes": [{id, type, zone, market}], "notes": [...]}"""
     from botocore.exceptions import ClientError
     full, got, notes = set(), [], []
     placed: dict = {}                                  # (type, zone) -> spot boxes placed there in this launch
+    have = 0                                           # the slots of the boxes placed so far
     for i in range(boxes):
+        if need is not None and have >= need:
+            notes.append(f"{len(got)} box(es) take all {need} unit(s) there are to run: the other {boxes - len(got)} "
+                         f"not started")
+            break
         markets = ["on-demand"] if i < on_demand else (["spot", "on-demand"] if fill else ["spot"])
         done = None
         for mk in markets:
@@ -299,13 +307,15 @@ def place_boxes(run_one, where: list, spot_where: list, boxes: int, on_demand: i
                 break
         if done:
             got.append(done)
+            have += slots_of(done["type"]) if slots_of else 1
         else:
             notes.append(f"box {i + 1}: no room in any type or zone")
     return {"boxes": got, "notes": notes}
 
 
 def launch(env, sess, match: str, mode: str, boxes: int = 1, types: list[str] | None = None,
-           on_demand: int | None = None, slots: int = 1, vol_gb: int = 150, push: bool = True, fill: bool = True) -> dict:
+           on_demand: int | None = None, slots: int = 1, vol_gb: int = 150, push: bool = True, fill: bool = True,
+           need: int | None = None) -> dict:
     """`boxes` GPU boxes of the fleet's image with the WORKER role (it reads code/*, reads and writes matches/*),
     each running CV-TwoCamera's boot.sh with `slots` units at once; they shut down (and so terminate) when the worker
     leaves. Placed by place_boxes over `types` (in order) and every zone that sells them: `on_demand` boxes
@@ -332,7 +342,8 @@ def launch(env, sess, match: str, mode: str, boxes: int = 1, types: list[str] | 
             uds[k] = user_data(env, match, mode, k)
         return fleet._run_instance(env, sess, t, vol_gb, 250, uds[k], f"gamescope-edge-{mode}", "edge", match,
                                    profile=env.worker_role, market=spot_opts if spot else None, subnet=sn)
-    r = place_boxes(run_one, where, spot_where, int(boxes), on_demand, fill)
+    r = place_boxes(run_one, where, spot_where, int(boxes), on_demand, fill,
+                    slots_of=lambda t: slots_for(t, slots), need=need)
     if not r["boxes"]:
         raise RuntimeError("no box could be started anywhere: " + "; ".join(r["notes"][-6:]))
     for b in r["boxes"]:
@@ -341,6 +352,24 @@ def launch(env, sess, match: str, mode: str, boxes: int = 1, types: list[str] | 
 
 
 # ── the units in the hub -> rows ────────────────────────────────────────────────────────────────
+
+def open_units(plan: dict | None, states: dict) -> int:
+    """the units a new box could take now or soon (twocam-43): not done, not at work on a box ("running"); a link only
+    once every chunk of its half is done -- until then the box that ends the half's last chunk takes it itself. A
+    failed unit counts (a box takes it again, or a box with new code takes a parked one). `states`: uid -> the unit's
+    state here (done, running, lost, failed, waiting); a uid not there is waiting."""
+    us = units_of(plan, "process")
+    st = lambda uid: states.get(uid) or "waiting"           # noqa: E731
+    n = 0
+    for u in us:
+        if st(u["uid"]) in ("done", "running"):
+            continue
+        if u["kind"] == "link" and not all(st(x["uid"]) == "done" for x in us
+                                            if x["kind"] == "edge" and x["half"] == u["half"]):
+            continue
+        n += 1
+    return n
+
 
 def units_of(plan: dict | None, mode: str) -> list[dict]:
     """the worker's units (cloud/edge_worker.py units(), here): a prepare run has one; a process run the plan's"""

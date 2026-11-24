@@ -54,6 +54,8 @@ OCC_RULES = (
     ("hand_back_on_return", "The hand-over ends when the lost box comes back"),
     ("hand_back_colour_guard", "The colour guard on the hand-back"),
     ("unread_to_stronger_join", "An unread piece goes with the stronger join"),
+    ("hand_back_after_blink", "The hand-back also when the box that stayed blinks"),           # occ-63 (twocam-48)
+    ("no_bridge_across_two_numbers", "A hole read as two numbers is not bridged"),
 )
 
 

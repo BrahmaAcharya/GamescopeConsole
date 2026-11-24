@@ -179,7 +179,8 @@ def test_the_journey_through_the_api(signed_in):
     assert r.status_code == 200, r.text
     assert len(r.json()["instances"]) == 2 and r.json()["kind"] == "edge_proc"
     assert r.json()["launched"] == {"boxes": 2, "asked": 2, "need": 4}      # the kit and three chunks (twocam-43)
-    every = ["no_read_on_official", "hand_back_on_return", "hand_back_colour_guard", "unread_to_stronger_join"]
+    every = ["no_read_on_official", "hand_back_on_return", "hand_back_colour_guard", "unread_to_stronger_join",
+             "hand_back_after_blink", "no_bridge_across_two_numbers"]
     rules = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/rules.json")["Body"].read())
     assert rules == {"occlusion": every, "slow_link": True} == r.json()["rules"]      # the page said nothing: all
     r2 = c.post("/api/games/c14e/edge/process", json={"boxes": 1, "push_code": False, "rules": [], "slow_link": False})

@@ -15,6 +15,7 @@ export default function EdgeProcess({ game }: { game: any }) {
   const [picked, setPicked] = useState<string[] | null>(null);
   const [rulesOn, setRulesOn] = useState<string[] | null>(null);   // the occlusion rules (twocam-40): all by default
   const [slow, setSlow] = useState(true);                           // the number steps over the whole half
+  const [v3, setV3] = useState(true);                               // the V3 shirt colour (CV-TwoCamera twocam-49)
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
   const [open, setOpen] = useState<any>(null);
@@ -35,7 +36,7 @@ export default function EdgeProcess({ game }: { game: any }) {
     setBusy(true); setErr(null);
     try {
       const r: any = await post(`/api/games/${game.slug}/edge/process`, { boxes: n, types, on_demand: Math.min(floor, n),
-        slots, rules: on, slow_link: slow });     // (the rules count at the first launch only: more boxes keep the match's)
+        slots, rules: on, slow_link: slow, colour_v3: v3 });     // (the rules count at the first launch only: more boxes keep the match's)
       const started = r?.launched?.boxes ?? n;   // twocam-43: no more slots than units to run
       say(`${started} box(es) are starting` + (started < n ? ` (of ${n} asked: they take every unit there is to run)` : "")
         + ": on-demand up to the floor, spot where there is room, on-demand for the rest", "ok");
@@ -79,10 +80,12 @@ export default function EdgeProcess({ game }: { game: any }) {
             </div>
             <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
               <input type="checkbox" checked={slow} onChange={(x) => setSlow(x.target.checked)} /> The numbers over the whole half (the slow link: about 2-3 min a half, estimated; off: about 1 min)</label>
+            <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <input type="checkbox" checked={v3} onChange={(x) => setV3(x.target.checked)} /> The V3 shirt colour (lightness weighted half as much again: a shirt in sunlight keeps its kit)</label>
           </div>
         ) : (
           <div className="muted small">{p.rules
-            ? <>Rules: {p.rules.occlusion.length ? p.rules.occlusion.map(ruleLabel).join(" · ") : "no occlusion rule"}; the link {p.rules.slow_link ? "slow (the numbers over the whole half)" : "fast"}.</>
+            ? <>Rules: {p.rules.occlusion.length ? p.rules.occlusion.map(ruleLabel).join(" · ") : "no occlusion rule"}; the link {p.rules.slow_link ? "slow (the numbers over the whole half)" : "fast"}; the shirt colour {(p.rules.lightness_weight ?? 1) !== 1 ? "V3" : "as before"}.</>
             : "Rules: none recorded (started before 19 Nov): every occlusion rule off, the fast link."}</div>
         )}
         <p className="muted small">The first boxes up to the on-demand floor are on-demand; the rest are spot, spread one per type and zone (the likeliest to have room first, by AWS's placement score), and on-demand where no spot has room. A reclaimed spot box's unit is taken by another box. An xlarge box runs one unit at a time; a 2xlarge runs the number chosen.</p>

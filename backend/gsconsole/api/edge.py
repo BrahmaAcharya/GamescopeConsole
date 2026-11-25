@@ -95,6 +95,7 @@ class LaunchIn(BaseModel):
     push_code: bool = True
     rules: list[str] | None = None       # the occlusion rules on (twocam-40); None = all of them
     slow_link: bool | None = None        # the number steps once over the half; None = yes
+    colour_v3: bool | None = None        # the V3 shirt colour (twocam-49); None = yes
 
 
 def _launch(s: Session, cs, g, mode: str, body: LaunchIn, need: int | None = None) -> dict:
@@ -208,7 +209,7 @@ def process(slug: str, body: LaunchIn, cs=Depends(require_session), s: Session =
     rules = None
     if live is None:            # the match's rules, once, before its first boxes (twocam-40); more boxes keep them
         try:
-            rules = edge.rules_doc(body.rules, body.slow_link)
+            rules = edge.rules_doc(body.rules, body.slow_link, body.colour_v3)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         env = environment_for(s, g.environment_id)

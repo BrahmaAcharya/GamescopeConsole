@@ -180,13 +180,13 @@ def test_the_journey_through_the_api(signed_in):
     assert len(r.json()["instances"]) == 2 and r.json()["kind"] == "edge_proc"
     assert r.json()["launched"] == {"boxes": 2, "asked": 2, "need": 4}      # the kit and three chunks (twocam-43)
     every = ["no_read_on_official", "hand_back_on_return", "hand_back_colour_guard", "unread_to_stronger_join",
-             "hand_back_after_blink", "no_bridge_across_two_numbers"]
+             "hand_back_after_blink", "no_bridge_across_two_numbers", "hand_over_on_path"]
     rules = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/rules.json")["Body"].read())
-    assert rules == {"occlusion": every, "slow_link": True} == r.json()["rules"]      # the page said nothing: all
+    assert rules == {"occlusion": every, "slow_link": True, "lightness_weight": 0.5} == r.json()["rules"]   # all
     r2 = c.post("/api/games/c14e/edge/process", json={"boxes": 1, "push_code": False, "rules": [], "slow_link": False})
     assert r2.json()["id"] == r.json()["id"] and len(r2.json()["instances"]) == 3          # more boxes, one run
     rules = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/rules.json")["Body"].read())
-    assert rules == {"occlusion": every, "slow_link": True} == r2.json()["rules"]     # ... under the match's rules
+    assert rules == {"occlusion": every, "slow_link": True, "lightness_weight": 0.5} == r2.json()["rules"]  # kept
     assert [x["name"] for x in c.get("/api/games/c14e/edge").json()["occ_rules"]] == every
     # the process boxes' work: the kit and one chunk done, one running
     for uid in ("kit", "edge/h1/c01"):
@@ -230,9 +230,11 @@ def test_the_journey_through_the_api(signed_in):
 
 
 def test_the_rules_file_of_a_process_run():
-    assert edge.rules_doc(None, None) == {"occlusion": [n for n, _ in edge.OCC_RULES], "slow_link": True}
-    assert edge.rules_doc(["unread_to_stronger_join", "no_read_on_official"], False) == \
-        {"occlusion": ["no_read_on_official", "unread_to_stronger_join"], "slow_link": False}   # in the chain's order
+    assert edge.rules_doc(None, None) == {"occlusion": [n for n, _ in edge.OCC_RULES], "slow_link": True,
+                                          "lightness_weight": 0.5}                          # V3 ticked too (twocam-49)
+    assert edge.rules_doc(["unread_to_stronger_join", "no_read_on_official"], False, False) == \
+        {"occlusion": ["no_read_on_official", "unread_to_stronger_join"], "slow_link": False,
+         "lightness_weight": 1.0}                                                       # in the chain's order
     with pytest.raises(ValueError, match="no such occlusion rule: hand_back"):
         edge.rules_doc(["hand_back"], True)
 

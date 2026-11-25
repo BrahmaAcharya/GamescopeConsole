@@ -56,17 +56,21 @@ OCC_RULES = (
     ("unread_to_stronger_join", "An unread piece goes with the stronger join"),
     ("hand_back_after_blink", "The hand-back also when the box that stayed blinks"),           # occ-63 (twocam-48)
     ("no_bridge_across_two_numbers", "A hole read as two numbers is not bridged"),
+    ("hand_over_on_path", "The closer one keeps the box when the box that stayed moves onto his path"),   # occ-75
 )
+V3_LIGHTNESS = 0.5          # the V3 shirt colour (CV-TwoCamera twocam-49): the kit table's lightness_weight
 
 
-def rules_doc(names: list[str] | None, slow_link: bool | None) -> dict:
-    """the match's rules.json: every rule and the slow link unless the page says otherwise"""
+def rules_doc(names: list[str] | None, slow_link: bool | None, colour_v3: bool | None = None) -> dict:
+    """the match's rules.json: every rule, the slow link and the V3 shirt colour unless the page says otherwise"""
     known = [n for n, _ in OCC_RULES]
     on = known if names is None else list(names)
     bad = [x for x in on if x not in known]
     if bad:
         raise ValueError("no such occlusion rule: " + ", ".join(bad))
-    return {"occlusion": [n for n in known if n in on], "slow_link": True if slow_link is None else bool(slow_link)}
+    v3 = True if colour_v3 is None else bool(colour_v3)
+    return {"occlusion": [n for n in known if n in on], "slow_link": True if slow_link is None else bool(slow_link),
+            "lightness_weight": V3_LIGHTNESS if v3 else 1.0}
 
 
 STEPS = {          # code -> (name, gpu?)

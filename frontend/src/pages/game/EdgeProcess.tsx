@@ -17,6 +17,9 @@ export default function EdgeProcess({ game }: { game: any }) {
   const [slow, setSlow] = useState(true);                           // the number steps over the whole half
   const [v3, setV3] = useState(true);                               // the V3 shirt colour (CV-TwoCamera twocam-49)
   const [busy, setBusy] = useState(false);
+  const [rlHalves, setRlHalves] = useState<string[] | null>(null);  // a re-link (CV-TwoCamera twocam-51): every half
+  const [rlRules, setRlRules] = useState<string[] | null>(null);    // ... the number steps' rules, all by default
+  const [rlSlow, setRlSlow] = useState(true);
   const [err, setErr] = useState<any>(null);
   const [open, setOpen] = useState<any>(null);
   const qc = useQueryClient();
@@ -40,6 +43,21 @@ export default function EdgeProcess({ game }: { game: any }) {
       const started = r?.launched?.boxes ?? n;   // twocam-43: no more slots than units to run
       say(`${started} box(es) are starting` + (started < n ? ` (of ${n} asked: they take every unit there is to run)` : "")
         + ": on-demand up to the floor, spot where there is room, on-demand for the rest", "ok");
+      qc.invalidateQueries({ queryKey: ["edge", game.slug] });
+      qc.invalidateQueries({ queryKey: ["game", game.slug] });
+    } catch (x) { setErr(x); } finally { setBusy(false); }
+  }
+  const linkRules: string[] = e.link_rules || [];
+  const halfNames: string[] = (e.plan?.halves || []).map((h: any) => h.name);
+  const rh = rlHalves ?? halfNames;
+  const rr = rlRules ?? linkRules;
+  const clipOf = (h: string) => (e.plan?.halves || []).find((x: any) => x.name === h)?.clip || h;
+  async function relink() {
+    setBusy(true); setErr(null);
+    try {
+      const r: any = await post(`/api/games/${game.slug}/edge/relink`, { halves: rh, rules: rr, slow_link: rlSlow,
+        boxes: rh.length, types, on_demand: Math.min(floor, rh.length), slots });
+      say(`Re-link round ${r?.relink?.round}: ${rh.join(", ")} on ${r?.launched?.boxes ?? rh.length} box(es)`, "ok");
       qc.invalidateQueries({ queryKey: ["edge", game.slug] });
       qc.invalidateQueries({ queryKey: ["game", game.slug] });
     } catch (x) { setErr(x); } finally { setBusy(false); }
@@ -94,6 +112,30 @@ export default function EdgeProcess({ game }: { game: any }) {
         {pr.boot_log && <Code text={pr.boot_log} />}
         {err && <ErrorNote error={err} />}
       </Card>
+      {p && (
+        <Card title="Re-link" hint="link a processed half again with other rules -- its chunks are not run again">
+          <div className="row small" style={{ gap: 10, flexWrap: "wrap" }}>
+            <span className="muted">Halves:</span>
+            {halfNames.map((h) => <label key={h} style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <input type="checkbox" checked={rh.includes(h)} onChange={(x) => setRlHalves(x.target.checked ? halfNames.filter((y) => y === h || rh.includes(y)) : rh.filter((y) => y !== h))} /> <span className="mono">{h}</span></label>)}
+          </div>
+          <div className="row small" style={{ gap: 10, flexWrap: "wrap" }}>
+            <span className="muted">The number steps' rules:</span>
+            {linkRules.map((k) => <label key={k} style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <input type="checkbox" checked={rr.includes(k)} onChange={(x) => setRlRules(x.target.checked ? linkRules.filter((y) => y === k || rr.includes(y)) : rr.filter((y) => y !== k))} /> {ruleLabel(k)}</label>)}
+            <label style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <input type="checkbox" checked={rlSlow} onChange={(x) => setRlSlow(x.target.checked)} /> The numbers over the whole half (the slow link)</label>
+          </div>
+          <div className="row" style={{ gap: 8, alignItems: "center" }}>
+            <button className="btn" disabled={busy || !rh.length || !types.length || units.some((u: any) => u.kind === "link" && u.state === "running")} onClick={relink}>Re-link {rh.length} half(s)</button>
+            <span className="muted small">one box per half</span>
+          </div>
+          <p className="muted small">Each chosen half's link runs again on its chunks as they are: only the rules of the number steps act in a link (the others act inside the chunks and need a new run). The new clips are named &lt;clip&gt;_r2, _r3, ...; every earlier clip is kept.</p>
+          {(p.relinks || []).length > 0 && <div className="small" style={{ display: "grid", gap: 2 }}>
+            {(p.relinks || []).map((d: any) => <span key={d.round} className="muted">Round {d.round}: {d.halves.join(", ")} -- {d.rules.occlusion.length ? d.rules.occlusion.map(ruleLabel).join(" · ") : "no rule"}; the link {d.rules.slow_link ? "slow" : "fast"}; clips {d.halves.map((h: string) => `${clipOf(h)}_r${d.round}`).join(", ")}</span>)}
+          </div>}
+        </Card>
+      )}
       {units.length > 0 && (
         <Card title="Units" hint="one row per unit; click one for its steps">
           <table className="table">

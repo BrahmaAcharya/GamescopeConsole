@@ -39,7 +39,7 @@ def _run_view(r: models.Run | None) -> dict | None:
             "instances": (r.params or {}).get("instances", []), "itype": (r.params or {}).get("itype"),
             "spot": (r.params or {}).get("spot"), "markets": (r.params or {}).get("markets"),
             "notes": (r.params or {}).get("notes") or [], "slots": (r.params or {}).get("slots"),
-            "rules": (r.params or {}).get("rules"),
+            "rules": (r.params or {}).get("rules"), "relinks": (r.params or {}).get("relinks") or [],
             "started_at": r.started_at.isoformat() if r.started_at else None,
             "ended_at": r.ended_at.isoformat() if r.ended_at else None, "error": r.error}
 
@@ -82,6 +82,7 @@ def get_edge(slug: str, _=Depends(require_session), s: Session = Depends(get_db)
             "labels": g.kits if isinstance(g.kits, dict) and "groups" in g.kits else None,
             "types": {"prep": list(edge.PREP_TYPES), "process": list(edge.PROCESS_TYPES)},
             "occ_rules": [{"name": n, "label": t} for n, t in edge.OCC_RULES],
+            "link_rules": list(edge.LINK_RULES),
             "roles": list(edge.ROLES), "colour_words": list(edge.COLOUR_WORDS)}
 
 
@@ -189,6 +190,58 @@ def put_kit(slug: str, body: KitIn, cs=Depends(require_session), s: Session = De
     g.kits = labels
     audit(s, cs, "edge.kit", entity="game", entity_id=g.id, game_id=g.id, details=labels)
     return {"labels": labels}
+
+
+class RelinkIn(LaunchIn):
+    halves: list[str] | None = None      # the halves to link again; None = every half
+
+
+@router.post("/api/games/{slug}/edge/relink")
+def relink(slug: str, body: RelinkIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """LINK A PROCESSED MATCH AGAIN (CV-TwoCamera twocam-51): the halves' link units run again on the chunks as they
+    are, with the rules chosen here -- a new round, <m>/edge/relink-r<N>.json; its clips are <clip>_r<N> and every
+    earlier round's are kept. Only the number steps' rules (LINK_RULES) change anything in a link."""
+    g = _edge_game(s, slug)
+    run = (_runs(s, g, "edge_proc") or [None])[-1]
+    if run is None:
+        raise HTTPException(409, "process the match first: a re-link runs the links again on its chunks")
+    plan = g.plan or {}
+    names = [h["name"] for h in plan.get("halves", [])]
+    bad = [h for h in (body.halves or []) if h not in names]
+    halves = names if body.halves is None else [h for h in names if h in body.halves]
+    if bad or not halves:
+        raise HTTPException(400, "the halves are among " + ", ".join(names))
+    env = environment_for(s, g.environment_id)
+    store = cv.hub_store(env, cs.aws(env.region))
+    missing = [f"{h['name']}/{c['name']}" for h in plan["halves"] if h["name"] in halves for c in h["chunks"]
+               if not store.exists(f"{g.slug}/units/edge/{h['name']}/{c['name']}/done.json")]
+    if missing:
+        raise HTTPException(409, "a re-link needs every chunk of the half done; not done: " + ", ".join(missing))
+    rounds = edge.relink_rounds(store, g.slug)
+    if rounds:
+        last = rounds[-1]
+        busy = [u.uid for u in s.query(models.Unit).filter_by(run_id=run.id)
+                if u.kind == "link" and u.uid.split("/", 1)[-1] in (last.get("halves") or []) and u.state == "running"]
+        if busy:
+            raise HTTPException(409, f"re-link round {last['round']} is still at work: {', '.join(busy)}")
+    try:
+        rules = edge.rules_doc(body.rules, body.slow_link)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    n = (rounds[-1]["round"] if rounds else 1) + 1
+    doc = {"round": n, "halves": halves, "rules": {"occlusion": rules["occlusion"], "slow_link": rules["slow_link"]},
+           "at": models.now().isoformat(timespec="seconds")}
+    store.put_bytes(f"{g.slug}/edge/relink-r{n}.json", json.dumps(doc, indent=1).encode())
+    r = _launch(s, cs, g, "process", body, need=len(halves))
+    old = run.params or {}
+    mk = {m: (old.get("markets") or {}).get(m, 0) + r["markets"][m] for m in ("spot", "on-demand")}
+    run.params = {**old, "instances": [*old.get("instances", []), *r["instances"]], "markets": mk,
+                  "boxes_placed": [*old.get("boxes_placed", []), *r["boxes_placed"]], "notes": r["notes"],
+                  "spot": old.get("spot") or r["spot"], "relinks": [*(old.get("relinks") or []), doc]}
+    run.state, run.ended_at, run.error = "running", None, None
+    s.flush()
+    audit(s, cs, "edge.relink", entity="run", entity_id=run.id, game_id=g.id, details={**r, "relink": doc})
+    return {**_run_view(run), "relink": doc, "launched": {k: r.get(k) for k in ("boxes", "asked", "need")}}
 
 
 @router.post("/api/games/{slug}/edge/process")

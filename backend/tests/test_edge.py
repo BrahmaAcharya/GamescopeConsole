@@ -227,6 +227,39 @@ def test_the_journey_through_the_api(signed_in):
     assert [(x["clip"], x["ready"]) for x in cl["clips"]] == [("c14e_h1", True), ("c14e_h2", False)]
     assert cl["clips"][0]["files"] == ["players.json", "video.mp4"]
     assert 'Invoke-WebRequest -Uri "https://' in cl["script"] and '-OutFile "$root\\c14e_h1\\video.mp4"' in cl["script"]
+    # A RE-LINK (twocam-51): refused while a chunk of the half is not done; then a round 2 for h1 with law 1 only
+    r = c.post("/api/games/c14e/edge/relink", json={"halves": ["h1"], "push_code": False})
+    assert r.status_code == 409 and "h1/c02" in r.text
+    for uid in ("edge/h1/c02", "edge/h2/c01", "link/h1", "link/h2"):
+        _put(s3, f"c14e/units/{uid}/status.json", {"state": "done", "claim": 1, "step": "STEP lu done", "instance": "i-2"})
+        _put(s3, f"c14e/units/{uid}/done.json", {})
+    with db.session() as s:
+        g = s.query(models.Game).filter_by(slug="c14e").one()
+        sync.sync_game(s, g, sess)
+    assert c.get("/api/games/c14e/edge").json()["process"]["state"] == "done"
+    assert c.post("/api/games/c14e/edge/relink", json={"halves": ["h3"], "push_code": False}).status_code == 400
+    r = c.post("/api/games/c14e/edge/relink", json={"halves": ["h1"], "rules": ["law1_on_the_clash"], "slow_link": True,
+                                                    "boxes": 3, "push_code": False})
+    assert r.status_code == 200, r.text
+    doc = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/relink-r2.json")["Body"].read())
+    assert {k: doc[k] for k in ("round", "halves", "rules")} == \
+        {"round": 2, "halves": ["h1"], "rules": {"occlusion": ["law1_on_the_clash"], "slow_link": True}}
+    assert r.json()["launched"] == {"boxes": 1, "asked": 3, "need": 1} and r.json()["state"] == "running"
+    with db.session() as s:
+        g = s.query(models.Game).filter_by(slug="c14e").one()
+        sync.sync_game(s, g, sess)
+    e = c.get("/api/games/c14e/edge").json()
+    by = {u["uid"]: u["state"] for u in e["units"]}
+    assert by["link/h1"] == "waiting" and by["link/h2"] == "done"          # round 1's "done" status does not hold it
+    assert e["process"]["relinks"][0]["round"] == 2 and e["link_rules"][-1] == "law1_on_the_clash"
+    cl = c.get("/api/games/c14e/edge/clips", params={"dest": "D:/Clips"}).json()
+    assert [(x["clip"], x["ready"]) for x in cl["clips"]] == [("c14e_h1", True), ("c14e_h2", False), ("c14e_h1_r2", False)]
+    _put(s3, "c14e/units/link/h1/status.json", {"state": "done", "claim": 2, "round": 2, "step": "STEP lu done"})
+    _put(s3, "c14e/units/link/h1/done-r2.json", {"round": 2})
+    with db.session() as s:
+        g = s.query(models.Game).filter_by(slug="c14e").one()
+        sync.sync_game(s, g, sess)
+    assert c.get("/api/games/c14e/edge").json()["process"]["state"] == "done"
 
 
 def test_the_rules_file_of_a_process_run():

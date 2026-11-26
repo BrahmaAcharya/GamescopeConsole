@@ -60,6 +60,27 @@ OCC_RULES = (
     ("law1_on_the_clash", "Law 1 judged on the clash: one spot, kit, read in its era, weighed, read next"),  # occ-99
 )
 V3_LIGHTNESS = 0.5          # the V3 shirt colour (CV-TwoCamera twocam-49): the kit table's lightness_weight
+# the rules of the two number steps (Jersey numbers, One jersey, one player: CV-TwoCamera occlusion/steps l04, l05) --
+# the only steps a link runs, so the only rules a RE-LINK changes (twocam-51); the others act inside the chunks
+LINK_RULES = ("no_read_on_official", "unread_to_stronger_join", "law1_on_the_clash")
+
+
+def relink_rounds(store, m: str) -> list[dict]:
+    """every re-link round written for the match (CV-TwoCamera twocam-51): <m>/edge/relink-r<N>.json, by N"""
+    out = []
+    for k in store.list(f"{m}/edge/relink-r"):
+        mm = re.search(r"relink-r(\d+)\.json$", k)
+        if mm:
+            out.append({**(_json(store, k) or {}), "round": int(mm.group(1))})
+    return sorted(out, key=lambda d: d["round"])
+
+
+def unit_round(rounds: list[dict], uid: str) -> int:
+    """the round a unit is in: a link of a half the latest re-link names is in that round, every other unit 1"""
+    last = rounds[-1] if rounds else None
+    if last and uid.startswith("link/") and uid.split("/", 1)[1] in (last.get("halves") or []):
+        return int(last["round"])
+    return 1
 
 
 def rules_doc(names: list[str] | None, slow_link: bool | None, colour_v3: bool | None = None) -> dict:
@@ -433,6 +454,7 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
     if plan and plan != game.plan:
         game.plan = plan
     us = units_of(plan, mode)
+    rounds = relink_rounds(store, m) if mode == "process" else []      # a re-link round's links (twocam-51)
     rows = {u.uid: u for u in s.query(models.Unit).filter_by(run_id=run.id)}
     counts = {"done": 0, "running": 0, "lost": 0, "failed": 0, "parked": 0, "waiting": 0}
     parked = []
@@ -445,8 +467,11 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
             s.add(row)
             s.flush()
         st = _json(store, f"{m}/units/{u['uid']}/status.json") or {}
-        done = store.exists(f"{m}/units/{u['uid']}/done.json")
+        r = unit_round(rounds, u["uid"])
+        done = store.exists(f"{m}/units/{u['uid']}/" + ("done.json" if r <= 1 else f"done-r{r}.json"))
         state = "done" if done else (st.get("state") or "waiting")
+        if not done and int(st.get("round", 1)) < r:      # the status is an earlier round's: this round waits
+            state = "waiting"
         hb = _ts(st.get("heartbeat"))
         if state == "running" and hb is not None and (models.now() - hb).total_seconds() > STALE_S:
             state = "lost"           # its box stopped beating (killed, reclaimed): free for the next box after 10 min
@@ -599,18 +624,22 @@ def check_labels(body: dict, group_ids: list[int]) -> dict:
 def clip_links(store, m: str, plan: dict | None) -> list[dict]:
     """each half's clip files with a 6-hour link each, and the PowerShell lines that fetch them"""
     out = []
-    for h in (plan or {}).get("halves", []):
-        pre = f"{m}/edge/clips/{h['clip']}/"
+    halves = (plan or {}).get("halves", [])
+    items = [(h["name"], h["clip"]) for h in halves]
+    for d in relink_rounds(store, m):                    # a re-link round's clips: <clip>_r<N> (twocam-51)
+        items += [(h["name"], f"{h['clip']}_r{d['round']}") for h in halves if h["name"] in (d.get("halves") or [])]
+    for half, clip in items:
+        pre = f"{m}/edge/clips/{clip}/"
         keys = store.list(pre)
         if not keys:
-            out.append({"half": h["name"], "clip": h["clip"], "ready": False, "files": []})
+            out.append({"half": half, "clip": clip, "ready": False, "files": []})
             continue
         files = []
         for k in keys:
             url = store.s3.generate_presigned_url("get_object", Params={"Bucket": store.bucket, "Key": store._k(k)},
                                                   ExpiresIn=PRESIGN_S)
             files.append({"name": k[len(pre):], "url": url})
-        out.append({"half": h["name"], "clip": h["clip"], "ready": True, "files": files})
+        out.append({"half": half, "clip": clip, "ready": True, "files": files})
     return out
 
 

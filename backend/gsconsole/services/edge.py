@@ -57,6 +57,7 @@ OCC_RULES = (
     ("hand_back_after_blink", "The hand-back also when the box that stayed blinks"),           # occ-63 (twocam-48)
     ("no_bridge_across_two_numbers", "A hole read as two numbers is not bridged"),
     ("hand_over_on_path", "The closer one keeps the box when the box that stayed moves onto his path"),   # occ-75
+    ("law1_on_the_clash", "Law 1 judged on the clash: one spot, kit, read in its era, weighed, read next"),  # occ-99
 )
 V3_LIGHTNESS = 0.5          # the V3 shirt colour (CV-TwoCamera twocam-49): the kit table's lightness_weight
 

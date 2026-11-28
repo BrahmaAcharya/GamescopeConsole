@@ -399,3 +399,67 @@ def test_no_more_slots_than_units_to_run():
                                   "edge/h2/c01": "failed"}) == 2                     # link/h1 now, and the failed one
     assert edge.open_units(plan, {u: "done" for u in ("kit", "edge/h1/c01", "edge/h1/c02", "edge/h2/c01", "link/h1",
                                                       "link/h2")}) == 0
+
+
+@mock_aws
+def test_what_the_occlusion_tool_is_built_from(signed_in):
+    """28 Nov, the user: "After the analysis has run, I don't think it gives the command to download the 4k images and
+    few other tools which are required by the occlusion tool. Put those as well." The record (the phone's 4K tiles in
+    the mosaic, coords.jsonl, proxy.mp4), edge/ (plan, kit, rules, a re-link round) and every chunk's out.tar, as
+    cob1404 and cob2101 were brought into the tool; not the clips, the halves, crops.tar or the box notes."""
+    from gsconsole import db, models
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.create_bucket(Bucket="gamescope-test")
+    plan = {"match": "cob9", "record": {"mosaic": "source/m_2026/mosaic-002.mp4", "coords": "source/m_2026/coords.jsonl",
+                                        "proxy": "source/m_2026/proxy.mp4"},
+            "halves": [{"name": "h1", "clip": "cob9_h1", "chunks": [{"name": "c01", "frames": [0, 8999]},
+                                                                   {"name": "c02", "frames": [9000, 17999]}]},
+                       {"name": "h2", "clip": "cob9_h2", "chunks": [{"name": "c01", "frames": [20000, 28999]}]}]}
+    with db.session() as s:
+        env = s.query(models.Environment).first()
+        env.region, env.store_prefix = "us-east-1", "matches"
+        s.add(models.Game(slug="cob9", name="Cobham", role="edge", environment_id=env.id, plan=plan))
+    for k, n in {"source/m_2026/mosaic-002.mp4": 4000, "source/m_2026/coords.jsonl": 300, "source/m_2026/proxy.mp4": 2000,
+                 "source/m_2026/meta.json": 5, "source/copy_manifest.json": 7,
+                 "edge/plan.json": 9, "edge/kit.json": 11, "edge/rules.json": 13, "edge/job.json": 3,
+                 "edge/relink-r2.json": 4, "edge/clips/cob9_h1/video.mp4": 99, "edge/halves/h1/resolved.tar": 50,
+                 "edge/waiting/i-1-0.json": 2,
+                 "units/edge/h1/c01/out.tar": 600, "units/edge/h1/c01/crops.tar": 700, "units/edge/h1/c01/log.txt": 1,
+                 "units/edge/h2/c01/out.tar": 500}.items():
+        _put(s3, f"cob9/{k}", b"x" * n)
+    d = signed_in.get("/api/games/cob9/edge/tool-files").json()
+    g = {x["key"]: x for x in d["groups"]}
+    assert g["record"]["files"] == ["m_2026/coords.jsonl", "m_2026/meta.json", "m_2026/mosaic-002.mp4", "m_2026/proxy.mp4"]
+    assert g["record"]["bytes"] == 6305 and g["record"]["missing"] == []
+    assert g["edge"]["files"] == ["edge/job.json", "edge/kit.json", "edge/plan.json", "edge/relink-r2.json", "edge/rules.json"]
+    assert g["chunks"]["files"] == ["units/edge/h1/c01/out.tar", "units/edge/h2/c01/out.tar"]
+    assert g["chunks"]["missing"] == ["h1/c02"] and g["chunks"]["bytes"] == 1100
+    assert d["record_dest"] == r"D:\Gamescope\MobileRecordings\cob9_record" and d["store_dest"] == r"D:\Gamescope\EdgeClips\cob9_store"
+    assert d["record_folder"] == r"D:\Gamescope\MobileRecordings\cob9_record\m_2026"
+    assert d["viewer"].endswith(r'--clips "D:\Gamescope\EdgeClips" --record "D:\Gamescope\MobileRecordings\cob9_record\m_2026"')
+    sc = d["script"]
+    assert "crops.tar" not in sc and "clips/" not in sc and "resolved.tar" not in sc and "copy_manifest" not in sc
+    assert r'$rec = "D:\Gamescope\MobileRecordings\cob9_record"' in sc
+    assert r'"$rec\m_2026\mosaic-002.mp4" 4000' in sc and r'"$store\edge\kit.json" 11' in sc
+    assert r'"$store\units\edge\h1\c01\out.tar" 600' in sc
+    assert sc.count("Get-HubFile \"https://") == 4 + 5 + 2
+    # the operator's own folders; the PowerShell parses (a file of the same size is skipped: a cut-short run again)
+    d2 = signed_in.get("/api/games/cob9/edge/tool-files", params={"record_dest": r"E:\rec", "store_dest": r"E:\st"}).json()
+    assert r'$rec = "E:\rec"' in d2["script"] and d2["record_folder"] == r"E:\rec\m_2026"
+    import shutil
+    import subprocess
+    ps = shutil.which("powershell") or shutil.which("pwsh")
+    if ps:
+        chk = ("$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), "
+               "[ref]$null, [ref]$e); if ($e.Count) { $e | ForEach-Object { $_.Message }; exit 1 }")
+        r = subprocess.run([ps, "-NoProfile", "-Command", chk], input=sc, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_record_folder_comes_from_the_job_when_the_plan_has_none():
+    class Store:
+        def get_bytes(self, key):
+            return json.dumps({"record": {"coords": "source/Rec/coords.jsonl"}}).encode() if key == "m/edge/job.json" else None
+    assert edge.record_dir(Store(), "m", {"halves": []}) == "source/Rec"
+    assert edge.record_dir(Store(), "m", {"record": {"mosaic": "source/X/mosaic.mp4"}}) == "source/X"
+    assert edge.record_dir(type("S", (), {"get_bytes": lambda self, k: None})(), "m", None) is None

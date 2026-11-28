@@ -299,3 +299,25 @@ def clips(slug: str, dest: str = r"D:\Gamescope\EdgeClips", cs=Depends(require_s
     return {"clips": [{k: v for k, v in c.items() if k != "files"} | {"files": [f["name"] for f in c["files"]]} for c in cl],
             "script": edge.download_script(cl, dest) if any(c["ready"] for c in cl) else "",
             "open": f"<CV-TwoCamera python> viewer/serve.py --clips \"{dest}\"   then  http://127.0.0.1:8790/?clip=<clip>"}
+
+
+@router.get("/api/games/{slug}/edge/tool-files")
+def tool_files(slug: str, record_dest: str = "", store_dest: str = "", clips_dest: str = r"D:\Gamescope\EdgeClips",
+               cs=Depends(require_session), s: Session = Depends(get_db)):
+    """what the occlusion tool's recording of each half is built from (the record, edge/, every chunk's out.tar):
+    6-hour links, sizes, and the PowerShell lines that fetch them; asked on a click (it lists the hub three times)"""
+    g = _edge_game(s, slug)
+    env = environment_for(s, g.environment_id)
+    store = cv.hub_store(env, cs.aws(env.region))
+    tf = edge.tool_files(store, g.slug, g.plan)
+    rec = record_dest.strip() or rf"D:\Gamescope\MobileRecordings\{g.slug}_record"
+    st = store_dest.strip() or rf"D:\Gamescope\EdgeClips\{g.slug}_store"
+    folder = f"{rec}\\{tf['record_dir']}" if tf["record_dir"] else None
+    return {"groups": [{k: v for k, v in grp.items() if k != "files"} |
+                       {"count": len(grp["files"]), "bytes": sum(f["size"] or 0 for f in grp["files"]),
+                        "files": [f["local"] for f in grp["files"]]} for grp in tf["groups"]],
+            "record_dest": rec, "store_dest": st, "record_folder": folder,
+            "script": edge.tool_script(store, tf, rec, st) if any(grp["files"] for grp in tf["groups"]) else "",
+            # the viewer with the record: a read's picture opens the phone's 4K tile; the ball (twocam-53, rd-3)
+            "viewer": (f"<CV-TwoCamera python> viewer/serve.py --clips \"{clips_dest}\" --record \"{folder}\""
+                       if folder else None)}

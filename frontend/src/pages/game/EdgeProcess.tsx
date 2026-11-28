@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "../../lib/api";
+import { bytes } from "../../lib/format";
 import { Card, Code, CopyButton, Drawer, ErrorNote, Field, Loading, Pill, Stat, useToast } from "../../components/ui";
 import { StepList, useEdge } from "./EdgeKit";
 
 // An edge record's Process tab (CV-TwoCamera twocam-23): N GPU boxes take the kit table, then the 5-minute chunks,
-// then each half's link and viewer clip; one row per unit with its step. The clips are downloaded below.
+// then each half's link and viewer clip; one row per unit with its step. The clips are downloaded below, and what the
+// occlusion tool is built from (the record with the phone's 4K tiles, edge/, every chunk's out.tar; 28 Nov).
 
 export default function EdgeProcess({ game }: { game: any }) {
   const q = useEdge(game.slug);
@@ -156,6 +158,7 @@ export default function EdgeProcess({ game }: { game: any }) {
         {open.error && <div className="note warn small">{open.error}</div>}
       </Drawer>}
       {p?.state === "done" && <Clips game={game} />}
+      {p?.state === "done" && <ToolFiles game={game} />}
     </div>
   );
 }
@@ -175,6 +178,43 @@ function Clips({ game }: { game: any }) {
         <Code text={d.script} /><CopyButton text={d.script} />
         <p className="small">Then:</p><Code text={d.open} />
       </> : <p className="muted small">No clip is ready yet.</p>}
+    </Card>
+  );
+}
+
+/** What the occlusion tool (D:\Gamescope\OcclusionHandler) builds a half's recording from, on this laptop: the record
+ *  (the phone's 4K tiles in the mosaic, coords.jsonl, proxy.mp4), edge/ (the plan, the kit table, the rules) and every
+ *  chunk's out.tar. Asked on a click: it lists the hub and makes a link per file. */
+function ToolFiles({ game }: { game: any }) {
+  const [rec, setRec] = useState(`D:\\Gamescope\\MobileRecordings\\${game.slug}_record`);
+  const [store, setStore] = useState(`D:\\Gamescope\\EdgeClips\\${game.slug}_store`);
+  const [asked, setAsked] = useState(false);
+  const qs = new URLSearchParams({ record_dest: rec, store_dest: store });
+  const q = useQuery({ queryKey: ["edge-tool-files", game.slug, rec, store], enabled: asked,
+    queryFn: () => get(`/api/games/${game.slug}/edge/tool-files?${qs}`) });
+  const d = q.data;
+  const total = d ? d.groups.reduce((a: number, g: any) => a + g.bytes, 0) : 0;
+  return (
+    <Card title="For the occlusion tool" hint="the record with the phone's 4K tiles, the plan, the kit table, every chunk's out.tar">
+      <p className="muted small">The occlusion tool builds each half's recording on this laptop from these files (unpack the chunks, run the link here, write the recording). The viewer also takes the record, for a read's 4K tile and the ball.</p>
+      <div className="form">
+        <Field label="The record into"><input className="input mono" value={rec} onChange={(x) => setRec(x.target.value)} /></Field>
+        <Field label="The plan, kit and chunks into"><input className="input mono" value={store} onChange={(x) => setStore(x.target.value)} /></Field>
+      </div>
+      {!asked ? <div className="row"><button className="btn sm" onClick={() => setAsked(true)}>Make the download</button></div>
+        : q.isLoading ? <Loading what="Listing the hub" /> : q.error ? <ErrorNote error={q.error} /> : (
+        <div className="stack">
+          <ul className="small">{d.groups.map((g: any) => (
+            <li key={g.key}>{g.what}: {g.count} file{g.count === 1 ? "" : "s"}{g.bytes ? ` · ${bytes(g.bytes)}` : ""}
+              {g.missing.length > 0 && <span className="muted"> -- not in the hub: {g.missing.join(", ")}</span>}</li>
+          ))}</ul>
+          {d.script ? <>
+            <p className="small">Run this in PowerShell ({bytes(total)} in all; the links last 6 hours; a file already there at its size is skipped, so run it again if it stops):</p>
+            <Code text={d.script} /><CopyButton text={d.script} />
+            {d.viewer && <><p className="small">The viewer with the record (a read's picture opens the phone's 4K tile):</p><Code text={d.viewer} /></>}
+          </> : <p className="muted small">Nothing to download yet.</p>}
+        </div>
+      )}
     </Card>
   );
 }

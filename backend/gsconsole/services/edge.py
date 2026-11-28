@@ -648,6 +648,85 @@ def clip_links(store, m: str, plan: dict | None) -> list[dict]:
     return out
 
 
+# ── what the occlusion tool is built from (28 Nov, the user: "After the analysis has run, I don't think it gives the
+# command to download the 4k images and few other tools which are required by the occlusion tool. Put those as well.")
+# The tool (D:\Gamescope\OcclusionHandler) opens recordings\<name>\ only; a cloud half's recording is built on the
+# laptop from: the RECORD (coords.jsonl, the mosaic = the phone's 4K tiles, proxy.mp4 = the picture), the match's edge/
+# files (plan.json, kit.json, rules.json, a re-link round's relink-rN.json) and every chunk's out.tar (the reads, the
+# box table, the ids before the numbers: the link runs again here). crops.tar is not read there (the viewer clip has
+# the reader's crops already); the half's resolved.tar neither. The layout is the one cob1404 and cob2101 used:
+# <m>_record\<record folder>\..., <m>_store\edge\..., <m>_store\units\edge\<half>\<chunk>\out.tar
+EDGE_SKIP = ("clips/", "halves/", "waiting/")
+
+
+def _objects(store, prefix: str) -> list[tuple[str, int | None]]:
+    """[(key relative to the hub, size)] under a prefix, one listing (sizes from S3's own list)"""
+    s3 = getattr(store, "s3", None)
+    if s3 is None:
+        return [(k, store.size(k)) for k in store.list(prefix)]
+    strip, out = len(store._k("")), []
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=store.bucket, Prefix=store._k(prefix)):
+        out += [(o["Key"][strip:], int(o["Size"])) for o in page.get("Contents", [])]
+    return sorted(out)
+
+
+def record_dir(store, m: str, plan: dict | None) -> str | None:
+    """the record's folder in the hub, relative to <m>/ (source/<the record folder>), from the plan or the job"""
+    rec = (plan or {}).get("record") or (_json(store, f"{m}/edge/job.json") or {}).get("record") or {}
+    key = rec.get("coords") or rec.get("mosaic")
+    return key.rsplit("/", 1)[0] if key and "/" in key else None
+
+
+def tool_files(store, m: str, plan: dict | None) -> dict:
+    """{"record_dir": <its folder name>, "groups": [{key, what, files: [{key, local, size}], missing: [...]}]}: the
+    local path is relative to the record root ("record") or the store root ("store")"""
+    groups = []
+    rd = record_dir(store, m, plan)
+    if rd:
+        name = rd.rsplit("/", 1)[-1]
+        files = [{"key": k, "root": "record", "local": f"{name}/{k[len(m) + len(rd) + 2:]}", "size": n}
+                 for k, n in _objects(store, f"{m}/{rd}/")]
+        names = [f["local"].rsplit("/", 1)[-1] for f in files]
+        miss = [x for x in ("coords.jsonl", "proxy.mp4") if x not in names] + \
+            ([] if any(x.lower().startswith("mosaic") for x in names) else ["the mosaic"])
+        groups.append({"key": "record", "what": "The record: the phone's 4K tiles (the mosaic), coords.jsonl, proxy.mp4",
+                       "files": files, "missing": miss})
+    edge_files = [{"key": k, "root": "store", "local": "edge/" + k[len(m) + 6:], "size": n}
+                  for k, n in _objects(store, f"{m}/edge/") if not k[len(m) + 6:].startswith(EDGE_SKIP)]
+    groups.append({"key": "edge", "what": "The match's plan, kit table and rules (edge/)", "files": edge_files,
+                   "missing": [x for x in ("plan.json", "kit.json") if f"edge/{x}" not in {f["local"] for f in edge_files}]})
+    have = dict(_objects(store, f"{m}/units/edge/"))
+    tars, miss = [], []
+    for h in (plan or {}).get("halves", []):
+        for c in h["chunks"]:
+            k = f"{m}/units/edge/{h['name']}/{c['name']}/out.tar"
+            if k in have:
+                tars.append({"key": k, "root": "store", "local": k[len(m) + 1:], "size": have[k]})
+            else:
+                miss.append(f"{h['name']}/{c['name']}")
+    groups.append({"key": "chunks", "what": "Every chunk's out.tar (its reads, box table and ids: the link runs again "
+                                            "on the laptop)", "files": tars, "missing": miss})
+    return {"record_dir": rd.rsplit("/", 1)[-1] if rd else None, "groups": groups}
+
+
+def tool_script(store, tf: dict, record_dest: str, store_dest: str) -> str:
+    """PowerShell: each file by a 6-hour link, skipped when a file of the same size is already there (a run cut short
+    is run again as it is)"""
+    lines = ["$ProgressPreference = 'SilentlyContinue'", f'$rec = "{record_dest}"', f'$store = "{store_dest}"',
+             "function Get-HubFile($url, $path, $size) {",
+             "  if ((Test-Path $path) -and ((Get-Item $path).Length -eq $size)) { return }",
+             "  New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null",
+             "  Invoke-WebRequest -Uri $url -OutFile $path",
+             "}"]
+    for g in tf["groups"]:
+        for f in g["files"]:
+            url = store.s3.generate_presigned_url("get_object", Params={"Bucket": store.bucket, "Key": store._k(f["key"])},
+                                                  ExpiresIn=PRESIGN_S)
+            root = "$rec" if f["root"] == "record" else "$store"
+            lines.append(f'Get-HubFile "{url}" "{root}\\{f["local"].replace("/", chr(92))}" {int(f["size"] or 0)}')
+    return "\n".join(lines)
+
+
 def download_script(clips: list[dict], dest: str) -> str:
     # no progress bar: Windows PowerShell 5.1 redraws it per chunk and downloads a large file many times slower
     lines = ["$ProgressPreference = 'SilentlyContinue'", f'$root = "{dest}"']

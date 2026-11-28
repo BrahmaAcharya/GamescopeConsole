@@ -58,11 +58,16 @@ OCC_RULES = (
     ("no_bridge_across_two_numbers", "A hole read as two numbers is not bridged"),
     ("hand_over_on_path", "The closer one keeps the box when the box that stayed moves onto his path"),   # occ-75
     ("law1_on_the_clash", "Law 1 judged on the clash: one spot, kit, read in its era, weighed, read next"),  # occ-99
+    ("last_step_fill", "Last-step fill: a numbered player lost mid-picture lends his number to the box that carries on; "
+                       "a clash there carries on, no new one"),                                     # occ-118 (twocam-52)
+    ("few_frame_reads", "Few-frame reads: a player with no number takes a number read even once, when no one of his "
+                        "kit carries it while he is there; else his next best"),                    # rd-2 (twocam-52)
 )
 V3_LIGHTNESS = 0.5          # the V3 shirt colour (CV-TwoCamera twocam-49): the kit table's lightness_weight
-# the rules of the two number steps (Jersey numbers, One jersey, one player: CV-TwoCamera occlusion/steps l04, l05) --
-# the only steps a link runs, so the only rules a RE-LINK changes (twocam-51); the others act inside the chunks
-LINK_RULES = ("no_read_on_official", "unread_to_stronger_join", "law1_on_the_clash")
+# the rules of the steps a link runs (Jersey numbers, One jersey, one player, the Last-step fill, the Few-frame reads:
+# CV-TwoCamera occlusion/steps l04 .. l07) -- the only rules a RE-LINK changes (twocam-51, -52); the others act inside
+# the chunks
+LINK_RULES = ("no_read_on_official", "unread_to_stronger_join", "law1_on_the_clash", "last_step_fill", "few_frame_reads")
 
 
 def relink_rounds(store, m: str) -> list[dict]:

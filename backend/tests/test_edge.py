@@ -180,7 +180,8 @@ def test_the_journey_through_the_api(signed_in):
     assert len(r.json()["instances"]) == 2 and r.json()["kind"] == "edge_proc"
     assert r.json()["launched"] == {"boxes": 2, "asked": 2, "need": 4}      # the kit and three chunks (twocam-43)
     every = ["no_read_on_official", "hand_back_on_return", "hand_back_colour_guard", "unread_to_stronger_join",
-             "hand_back_after_blink", "no_bridge_across_two_numbers", "hand_over_on_path", "law1_on_the_clash"]
+             "hand_back_after_blink", "no_bridge_across_two_numbers", "hand_over_on_path", "law1_on_the_clash",
+             "last_step_fill", "few_frame_reads"]
     rules = json.loads(s3.get_object(Bucket="gamescope-test", Key="matches/c14e/edge/rules.json")["Body"].read())
     assert rules == {"occlusion": every, "slow_link": True, "lightness_weight": 0.5} == r.json()["rules"]   # all
     r2 = c.post("/api/games/c14e/edge/process", json={"boxes": 1, "push_code": False, "rules": [], "slow_link": False})
@@ -251,7 +252,7 @@ def test_the_journey_through_the_api(signed_in):
     e = c.get("/api/games/c14e/edge").json()
     by = {u["uid"]: u["state"] for u in e["units"]}
     assert by["link/h1"] == "waiting" and by["link/h2"] == "done"          # round 1's "done" status does not hold it
-    assert e["process"]["relinks"][0]["round"] == 2 and e["link_rules"][-1] == "law1_on_the_clash"
+    assert e["process"]["relinks"][0]["round"] == 2 and e["link_rules"][-1] == "few_frame_reads"
     cl = c.get("/api/games/c14e/edge/clips", params={"dest": "D:/Clips"}).json()
     assert [(x["clip"], x["ready"]) for x in cl["clips"]] == [("c14e_h1", True), ("c14e_h2", False), ("c14e_h1_r2", False)]
     _put(s3, "c14e/units/link/h1/status.json", {"state": "done", "claim": 2, "round": 2, "step": "STEP lu done"})

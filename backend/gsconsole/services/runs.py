@@ -90,7 +90,7 @@ def drive_status(s: Session, g: models.Game, env, sess, auth: str = "", folder: 
     from . import sources
     row = source_of(s, g)
     if not auth and (row is None or row.kind != "drive"):
-        return {"state": "none", "steps": []}
+        return {"state": "none", "steps": [], "refresh": []}
     auth = auth or row.auth
     h = source_holder(s, g)
     last = (s.query(models.Run).filter(models.Run.game_id.in_({g.id, h.id}), models.Run.kind.in_(("ingest", "sample")))
@@ -100,7 +100,8 @@ def drive_status(s: Session, g: models.Game, env, sess, auth: str = "", folder: 
                                refused_at=(last.ended_at or last.started_at) if refused else None,
                                connected_at=row.created_at if row else None, region=env.region, profile=env.aws_profile,
                                folder=folder or (row.drive_root_folder_id if row else "") or "",
-                               remote=(row.drive_remote if row else "") or "gdrive", identity=row.identity if row else None)
+                               remote=(row.drive_remote if row else "") or "gdrive", identity=row.identity if row else None,
+                               edge=g.role == "edge")
 
 
 def kits_of(s: Session, g: models.Game) -> tuple[dict | None, list]:

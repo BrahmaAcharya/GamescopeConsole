@@ -5,7 +5,7 @@ import { get, post } from "../../lib/api";
 import { bytes } from "../../lib/format";
 import { BoxRun, useCatalog } from "../../components/BoxRun";
 import { BoxesUp } from "../../components/BoxesUp";
-import { DriveStop, driveStops, useDriveCheck } from "../../components/DriveCheck";
+import { DriveRefresh, DriveStop, driveStops, useDriveCheck } from "../../components/DriveCheck";
 import { Card, Confirm, ErrorNote, Loading, Pill, useToast } from "../../components/ui";
 
 export default function Copy({ game }: { game: any }) {
@@ -54,7 +54,8 @@ export default function Copy({ game }: { game: any }) {
             <button className="btn quiet sm" disabled={!src.copy_originals} onClick={() => setAsk(true)}>Copy anyway</button>
           </DriveStop>
         )}
-        {live ? <BoxRun run={live} stages={(cat.data?.ingest || []).filter((s: any) => s.code === "census" || s.code === "copy")} /> : !stopped && (
+        {!stopped && !live && <DriveRefresh check={check.data} busy={check.isFetching} onRecheck={() => check.refetch()} />}
+        {live ?<BoxRun run={live} stages={(cat.data?.ingest || []).filter((s: any) => s.code === "census" || s.code === "copy")} /> : !stopped && (
           <div className="row">
             <button className="btn" disabled={!src.copy_originals} onClick={() => setAsk(true)}>Copy the footage</button>
             {!src.copy_originals && <span className="muted small">Copying is switched off on the Source tab: the windows will be cut straight from Drive.</span>}

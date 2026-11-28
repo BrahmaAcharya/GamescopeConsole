@@ -263,8 +263,9 @@ def token_written(sess, region: str):
 
 
 def drive_steps(auth: str, *, region: str = "", profile: str | None = None, folder: str = "", remote: str = "gdrive",
-                identity: str | None = None) -> list[dict]:
-    """What the operator does, each step {text, code?}: the commands carry this game's folder, region and profile."""
+                identity: str | None = None, edge: bool = False) -> list[dict]:
+    """What the operator does, each step {text, code?}: the commands carry this game's folder, region and profile.
+    No command prints the token: it goes from rclone to a file to SSM, and the file is removed."""
     if auth == "service_account":
         return [{"text": f"In Drive, share the match folder with {identity or 'the service account'} as Viewer."},
                 {"text": "Check that the Google Drive API is enabled on the service account's Google Cloud project."},
@@ -273,17 +274,20 @@ def drive_steps(auth: str, *, region: str = "", profile: str | None = None, fold
         return [{"text": "On the Footage tab, choose Change the source, then As the Drive owner, and sign in again."},
                 {"text": "Publish the OAuth consent screen when you can: in Testing, Google expires the token after 7 days."}]
     tmp = r'"$env:TEMP\gdrive.conf"'
+    # the profile the console signs in with; none = the AWS CLI's default credentials, which the console uses too
+    prof = f" --profile {profile}" if profile else ""
     return [
-        {"text": "In PowerShell on this laptop. A browser opens: sign in as the Drive owner and accept.",
+        {"text": "In PowerShell on this laptop. Press Enter at each question (refresh the token: yes; use the web "
+                 "browser: yes; a Shared Drive: no). A browser opens: sign in as the Drive owner and allow.",
          "code": f"rclone config reconnect {remote}:"},
-        {"text": "This should list the camera folders.",
+        {"text": "This should list the record folder." if edge else "This should list the camera folders.",
          "code": f"rclone lsd {remote}:" + (f" --drive-root-folder-id {folder}" if folder else "")},
         {"text": "Put this one remote in a file. Passed inline, PowerShell strips the token's quotes and the next box dies.",
          "code": f"rclone config show {remote} | Out-File -Encoding ascii {tmp}"},
         {"text": "Store it for the boxes.",
          "code": f"aws ssm put-parameter --region {region or '<region>'} --name {LEGACY_PARAM} --type SecureString "
-                 f"--value {tmp.replace(chr(34) + '$env', chr(34) + 'file://$env')} --overwrite --profile {profile or '<your AWS profile>'}"},
-        {"text": "Delete the file: it holds the token.", "code": f"Remove-Item {tmp}"},
+                 f"--value {tmp.replace(chr(34) + '$env', chr(34) + 'file://$env')} --overwrite{prof}"},
+        {"text": "Remove the file: it holds the token.", "code": f"Remove-Item {tmp}"},
         {"text": "Press Check again. To stop this coming back: publish the app (Google Auth Platform, Audience) or connect "
                  "a service account on the Footage tab, when you can."},
     ]
@@ -299,7 +303,10 @@ def drive_check(auth: str, *, written=None, refused_at=None, connected_at=None, 
     now, written, refused_at, connected_at = (_utc(now) or datetime.datetime.now(datetime.timezone.utc), _utc(written),
                                               _utc(refused_at), _utc(connected_at))
     legacy = auth == "legacy_ssm"
-    out = {"auth": auth, "state": "ok", "title": "", "why": "", "steps": []}
+    # `refresh` = the same steps at any time (the Copy tab keeps them one click away, 28 Nov: "If the GDrive token has
+    # expired ... give the steps right there to refresh it again"); `steps` only on a stop, shown open
+    out = {"auth": auth, "state": "ok", "title": "", "why": "", "steps": [], "refresh": drive_steps(auth, **step_args),
+           "token_life_days": TOKEN_DAYS if legacy else None}
     if written is not None:
         out.update(token_written=written.isoformat(), token_days=round((now - written).total_seconds() / 86400, 1))
     changed = written if legacy else connected_at

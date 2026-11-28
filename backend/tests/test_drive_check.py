@@ -81,7 +81,39 @@ def test_the_steps_carry_this_games_values_and_the_lessons():
 
 def test_no_value_is_assumed_when_the_environment_has_none():
     put = [s["code"] for s in sources.drive_steps("legacy_ssm", region="", profile=None) if "put-parameter" in s.get("code", "")][0]
-    assert "--region <region>" in put and "--profile <your AWS profile>" in put
+    assert "--region <region>" in put
+    # no profile = the AWS CLI's default credentials, as the console's own sign-in: no placeholder to edit (28 Nov:
+    # the steps are pasted as they are)
+    assert "--profile" not in put and put.endswith("--overwrite")
+
+
+# ── the steps one click away, before anything stops (28 Nov, the user: "If the GDrive token has expired (that we use
+# to copy the files) then give the steps right there to refresh it again. That helps in not asking you again and again.")
+
+def test_the_refresh_steps_are_there_while_the_token_is_still_good():
+    c = sources.drive_check("legacy_ssm", written=_days_ago(2), now=NOW, **ARGS)
+    assert c["state"] == "ok" and c["steps"] == []                                      # nothing stops the copy
+    assert c["refresh"] == sources.drive_steps("legacy_ssm", **ARGS) and c["token_life_days"] == sources.TOKEN_DAYS
+    unknown = sources.drive_check("legacy_ssm", written=None, now=NOW, **ARGS)
+    assert unknown["state"] == "unknown" and unknown["refresh"] and "token_days" not in unknown
+    stale = sources.drive_check("legacy_ssm", written=_days_ago(10), now=NOW, **ARGS)
+    assert stale["steps"] == stale["refresh"]                                            # one set of steps
+    assert sources.drive_check("service_account", now=NOW, identity="i@p.iam", **ARGS)["refresh"][0]["text"].startswith(
+        "In Drive, share the match folder with i@p.iam")
+
+
+def test_the_reconnect_says_what_to_answer_and_an_edge_game_lists_its_record_folder():
+    steps = sources.drive_steps("legacy_ssm", edge=True, **ARGS)
+    assert "Press Enter at each question" in steps[0]["text"] and "Shared Drive: no" in steps[0]["text"]
+    assert steps[1]["text"] == "This should list the record folder."
+    assert sources.drive_steps("legacy_ssm", **ARGS)[1]["text"] == "This should list the camera folders."
+
+
+def test_no_step_prints_the_token():
+    for st in sources.drive_steps("legacy_ssm", **ARGS):
+        code = st.get("code", "")
+        assert not code.startswith("rclone config show") or "| Out-File" in code              # into a file, not the screen
+        assert "Get-Content" not in code and "cat " not in code and "get-parameter" not in code
 
 
 # ── what the console can see, and only that ──────────────────────────────────────────────────
@@ -186,6 +218,20 @@ def test_the_last_box_refusal_stops_the_next_copy_until_the_token_is_stored(sign
     assert signed_in.post("/api/games/eve2/ingest", json={"mode": "copy"}).status_code == 409
     written["at"] = dt.datetime.now(dt.timezone.utc)                                      # the user stored a new token
     assert signed_in.get("/api/games/eve2/source/drive/check").json()["state"] == "ok"
+
+
+def test_an_edge_games_copy_tab_has_the_refresh_steps_before_any_stop(signed_in, monkeypatch):
+    from gsconsole import db, models
+    gid = _game()
+    with db.session() as s:
+        s.get(models.Game, gid).role = "edge"
+    monkeypatch.setattr(sources, "token_written", lambda sess, region: dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3))
+    chk = signed_in.get("/api/games/eve2/source/drive/check").json()
+    assert chk["state"] == "ok" and chk["steps"] == [] and chk["token_days"] == 3.0 and chk["token_life_days"] == 7
+    codes = [st.get("code", "") for st in chk["refresh"]]
+    assert codes[0] == "rclone config reconnect gdrive:" and codes[1].endswith("--drive-root-folder-id 1DZdz1ZiRawDiUJPAd8oaZY15f2R9Y_Fl")
+    assert any("--name /gamescope/rclone-conf" in c for c in codes)
+    assert chk["refresh"][1]["text"] == "This should list the record folder."
 
 
 def test_the_source_tab_can_ask_about_the_token_before_connecting(signed_in, monkeypatch):

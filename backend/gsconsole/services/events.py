@@ -464,6 +464,27 @@ def goal_camera(hv: HalfView, card: dict) -> tuple[str | None, str]:
     return cam, f"nearest the y={gy:g} goal ({how}): {d:.0f} m from its centre"
 
 
+def source_lines(plans: list, phase: str, cams: list, strike, arrival) -> dict:
+    """CV ein16-events-6 (the user: "the original camera's file name and timestamp"): per camera the recording file and
+    the time in it at the strike and the arrival, from the run's own clock (CV pipeline/video_sources.py), e.g.
+    {"camera_02": "GX020026.MP4 · strike 4:03.1 · arrival 4:05.5"}. {} when the CV checkout predates it or the plans
+    give no clock; a camera with no file at those frames is left out."""
+    try:
+        vs = cv.mod("video_sources")
+        doc = vs.build(plans, phase)
+    except Exception:                  # noqa: BLE001 -- an older CV, plans without halves: the card just lacks the line
+        return {}
+    out = {}
+    for cam in cams:
+        a = vs.locate(doc, cam, int(arrival)) if arrival is not None else None
+        s = vs.locate(doc, cam, int(strike)) if strike is not None else None
+        if a and s and a[0] == s[0]:
+            out[cam] = f"{a[0]} · strike {vs.clock_text(s[1])} · arrival {vs.clock_text(a[1])}"
+        elif a or s:
+            out[cam] = " · ".join(f"{w} {x[0]} {vs.clock_text(x[1])}" for w, x in (("strike", s), ("arrival", a)) if x)
+    return out
+
+
 def _length(plans: list, phase: str) -> int:
     h0, h1 = cv.mod("match_deliver").half_clock(plans)[phase]
     return h1 - h0
@@ -603,6 +624,7 @@ def card_view(s: Session, game: models.Game, store, plans: list, half: str, eid:
             "state": state_of(hv, v, row) if not c.get("gone") else state_of(hv, v, None),
             "history": [public(x) for x in hist if v is None or x.id != v.id],
             "cams": sorted(plans[0].get("offsets") or {}), "goal_cam": cam, "goal_cam_why": why,
+            "source": source_lines(plans, half, sorted(plans[0].get("offsets") or {}), strike, arrival),
             "team_display": hv.meta.get("team_display") or {},
             "media": media_state(game.slug, half, eid),
             "scrubviz_frame": max(0, (strike if strike is not None else arrival) - LEAD_F),

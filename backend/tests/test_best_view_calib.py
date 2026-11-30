@@ -100,3 +100,31 @@ def test_the_apply_hands_the_runs_plans_to_a_reship_that_takes_them():
     src = inspect.getsource(events)
     assert 'if job.plans and _takes(er.reship, "plans"):' in src and 'kw["plans"] = job.plans' in src
     assert 'sources=bool(job.plans) and _takes(er.reship, "plans")' in src
+
+
+def test_the_verify_card_names_each_cameras_recording_file_and_time():
+    """CV ein16-events-6 (the user: "the original camera's file name and timestamp"): the card's source line comes
+    from the run's own clock -- one file: 'FILE · strike t · arrival t'; across a file change both named; none: left out"""
+    plans = [{"match": "m", "reference": "camera_03", "fps": 30000 / 1001,
+              "offsets": {"camera_03": 0, "camera_02": -100},
+              "windows": [{"half": "h1a", "ref_start": 1000, "frames": 4000}],
+              "halves": {"camera_02": {"h1a": {"rec_start": 900, "frames": 4000,
+                                               "segments": [["A.MP4", 900, 3000], ["B.MP4", 0, 1900]]}}}}]
+    got = events.source_lines(plans, "h1", ["camera_02", "camera_03"], 30, 60)
+    assert got == {"camera_02": "A.MP4 · strike 0:31.0 · arrival 0:32.0"}            # (900 + 30) / 29.97 = 31.03 s
+    two = events.source_lines(plans, "h1", ["camera_02"], 2090, 2110)
+    assert two == {"camera_02": "strike A.MP4 1:39.8 · arrival B.MP4 0:00.3"}
+    assert events.source_lines(plans, "h1", ["camera_02"], None, 60) == {"camera_02": "arrival A.MP4 0:32.0"}
+    assert events.source_lines([{"match": "m"}], "h1", ["camera_02"], 30, 60) == {}   # no clock: no line, no error
+
+
+def test_ein16f_case_2_on_camera_02_reads_the_time_the_user_checked():
+    import json
+    from pathlib import Path
+    import pytest
+    p = Path("D:/Gamescope/ein16f_shipped/ein16f_plans.json")
+    if not p.exists():
+        pytest.skip("ein16f's plans are absent")
+    plans = json.loads(p.read_text(encoding="utf-8-sig"))
+    assert events.source_lines(plans, "h1", ["camera_02"], 60583, 60599)["camera_02"] == \
+        "GX020026.MP4 · strike 4:05.0 · arrival 4:05.5"

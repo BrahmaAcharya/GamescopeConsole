@@ -464,6 +464,7 @@ function GoalCard({ slug, item, by, onNext, onPrev, onSaved, prefetch }: any) {
               title="Click the goal mouth: a 4K close-up around that point" />
           ) : <MediaWait m={clip} what="Cutting the goal camera's 720p" />}
           <div className="muted small">{d.strike != null ? `strike m${d.strike} (${d.strike_clock}) · ` : "no strike seen · "}arrival m{d.arrival} ({d.clock}) · loop m{d.clip_span[0]}..m{d.clip_span[1] - 1} · click the picture for the 4K</div>
+          {cam && d.source?.[cam] && <div className="small" title="this camera's own recording file and the time in it (CV video_sources)"><b>source {cam}:</b> {d.source[cam]}</div>}
         </div>
         <div className="vpane">
           <div className="vhead">

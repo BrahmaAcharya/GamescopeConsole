@@ -589,8 +589,15 @@ Every events.csv row now also carries `best_view_source`: the `best_viewed_on` c
 A zip built before it has no map, and the map needs the run's clock, so Preview passes the job's plans: `kw["plans"] = job.plans`
 to CV `reship` and `sources=` to CV `refresh_needed` (a zip without the map reads "lacks events.csv best_view_source" and gets a
 next version -- which is also how ein16f's two new pass A laws reach a v2 with no verdict entered). Only to a CV that takes them
-(`_takes`). Tests: backend/tests/test_best_view_calib.py +2. NEXT, the user's: restart the container (it imports CV
-in-process), then ein16f Verify -> Preview -> Apply (h1 then h2) -> Ship.
+(`_takes`). Tests: backend/tests/test_best_view_calib.py +2. NEXT, the user's: REBUILD the container (`docker compose up -d
+--build`: the backend is copied into the image, a restart kept the old code -- CV ein16-events-7), then ein16f Verify ->
+Preview -> Apply (h1 then h2) -> Ship.
+The user, after the rebuild: "It works now. But I still don't see the original camera's file name and timestamp" -- the
+Console never showed `best_viewed_on` either. THE VERIFY CARD'S SOURCE LINE (`services/events.source_lines`, card field
+`source`, `Events.tsx` under the 720p): for the camera picked, its recording file + the time in it at the strike and the
+arrival, from the run's own clock (CV `video_sources.build` over the plans; any zip version), e.g. `source camera_02:
+GX020026.MP4 · strike 4:05.0 · arrival 4:05.5`; {} with an older CV. Tests +2 (the synthetic clock + ein16f case 2 at the
+times the user checked); typecheck clean. Not looked at in a browser (no local game with plans + zips); a rebuild again.
 
 ## EDGE RECORD (16 Nov 2026; built from the CV-TwoCamera cloud thread, twocam-23 there)
 

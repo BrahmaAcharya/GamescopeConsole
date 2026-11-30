@@ -70,7 +70,7 @@ export function shortArn(arn?: string | null): string {
 }
 
 export const STATE_PILL: Record<string, string> = {
-  done: "ok", running: "run", planned: "idle", queued: "idle", waiting: "idle", failed: "bad", interrupted: "warn",
+  done: "ok", running: "run", planned: "idle", queued: "idle", waiting: "idle", failed: "bad", interrupted: "warn", lost: "bad",
   cancelled: "idle", ready: "ok", uploading: "run", unconfirmed: "warn", partial: "warn", confirmed: "ok", pending: "idle",
   unknown: "idle", sample_running: "run", sample_ready: "run", uploaded: "warn", new: "idle",
   pass: "ok", look: "warn", fail: "bad", info: "idle", ok: "ok", no_go: "bad",
@@ -78,7 +78,7 @@ export const STATE_PILL: Record<string, string> = {
 
 export const STATE_WORD: Record<string, string> = {
   done: "Done", running: "Running", planned: "Planned", queued: "Queued", waiting: "Waiting", failed: "Failed",
-  interrupted: "Interrupted", cancelled: "Cancelled", ready: "Ready", uploading: "Uploading", unconfirmed: "Unconfirmed",
+  interrupted: "Interrupted", lost: "Lost", cancelled: "Cancelled", ready: "Ready", uploading: "Uploading", unconfirmed: "Unconfirmed",
   partial: "Partial", confirmed: "Confirmed", pending: "Pending", unknown: "Unknown", sample_running: "Cutting sample",
   sample_ready: "Sample ready", uploaded: "Checking", new: "Not started",
   pass: "Pass", look: "Look", fail: "Fail", info: "Info", ok: "OK", no_go: "No-go",

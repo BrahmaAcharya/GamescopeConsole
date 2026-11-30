@@ -1337,7 +1337,7 @@ def live_runs(s: Session, game: models.Game) -> list:
         models.Run.game_id == game.id, models.Run.kind.in_(("process", "rerun", "data", "deliver")),
         models.Run.state.in_(("planned", "running")))]
     n = s.query(models.Unit).filter(models.Unit.game_id == game.id, models.Unit.kind == "data",
-                                    models.Unit.state.in_(("waiting", "queued", "running", "interrupted"))).count()
+                                    models.Unit.state.in_(("waiting", "queued", "running", "interrupted", "lost"))).count()
     if n:
         out.append(f"{n} data unit(s) not finished")
     return out

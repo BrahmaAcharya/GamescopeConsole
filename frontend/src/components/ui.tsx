@@ -29,7 +29,7 @@ export function Pill({ state, children }: { state: string; children?: ReactNode 
   return <span className={`pill ${STATE_PILL[state] ?? "idle"}`}>{children ?? STATE_WORD[state] ?? state}</span>;
 }
 export function Dot({ state }: { state: string }) {
-  const k = { done: "ok", running: "run", failed: "bad", interrupted: "warn", warn: "warn", ok: "ok" }[state] ?? "idle";
+  const k = { done: "ok", running: "run", failed: "bad", interrupted: "warn", lost: "bad", warn: "warn", ok: "ok" }[state] ?? "idle";
   return <span className={`dot ${k}`} />;
 }
 export function Card({ title, hint, right, children, className = "", id }: { title?: ReactNode; hint?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; id?: string }) {

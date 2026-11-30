@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from .. import models
+from .. import cv, models
 from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
 from ..services import envcheck, fleet, provision
 
@@ -21,6 +21,48 @@ def fleet_state(environment_id: int | None = None, cs=Depends(require_session), 
                             "max_boxes": env.max_boxes, "types": env.worker_types, "auto_topup": env.auto_topup},
             "asg": fleet.asg_state(env, sess), "queues": fleet.queue_depths(env, sess),
             "code": fleet.current_code(env, sess), "events": [models.as_dict(e) for e in events]}
+
+
+@router.get("/api/fleet/dead-letters")
+def dead_letters(environment_id: int | None = None, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """The units the queues gave up on. A letter whose unit has since finished is a stale copy: `done`, nothing to send."""
+    env = environment_for(s, environment_id or cs.environment_id)
+    sess = cs.aws(env.region)
+    try:
+        rows = fleet.dead_letters(env, sess)
+    except Exception as e:         # noqa: BLE001
+        return {"letters": [], "error": f"could not read the dead-letter queue: {str(e)[:300]}"}
+    mw, store = cv.mod("match_worker"), cv.hub_store(env, sess) if rows else None
+    out = []
+    for r in rows:
+        b = r["body"]
+        uid = mw.unit_key(b) if b.get("kind") and b.get("window") else None
+        out.append({"id": r["id"], "sent_at": r["sent_at"], "match": b.get("match"), "kind": b.get("kind"), "window": b.get("window"),
+                    "camera": b.get("cam"), "rerun": (b.get("rerun") or {}).get("id"), "uid": uid,
+                    "done": bool(uid and store.exists(mw.k_unit(b.get("match"), uid, "done.json")))})
+    return {"letters": out}
+
+
+@router.post("/api/fleet/dead-letters/{message_id}/resend")
+def resend_dead_letter(message_id: str, environment_id: int | None = None, cs=Depends(require_session), s: Session = Depends(get_db)):
+    env = environment_for(s, environment_id or cs.environment_id)
+    try:
+        r = fleet.resend_dead_letter(env, cs.aws(env.region), message_id)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    audit(s, cs, "fleet.dead_letter.resend", entity="environment", entity_id=env.id, details={"id": message_id, **r})
+    return {"ok": True, **r}
+
+
+@router.post("/api/fleet/dead-letters/{message_id}/discard")
+def discard_dead_letter(message_id: str, environment_id: int | None = None, cs=Depends(require_session), s: Session = Depends(get_db)):
+    env = environment_for(s, environment_id or cs.environment_id)
+    try:
+        fleet.discard_dead_letter(env, cs.aws(env.region), message_id)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    audit(s, cs, "fleet.dead_letter.discard", entity="environment", entity_id=env.id, details={"id": message_id})
+    return {"ok": True}
 
 
 @router.get("/api/fleet/capacity")

@@ -4,6 +4,7 @@ import { get, post } from "../lib/api";
 import { ago, clock } from "../lib/format";
 import { Shell } from "../components/Shell";
 import { Card, Confirm, ErrorNote, Field, Loading, Pill, Stat, useToast } from "../components/ui";
+import { DeadLetters } from "../components/DeadLetters";
 
 export default function FleetPage() {
   const q = useQuery({ queryKey: ["fleet"], queryFn: () => get("/api/fleet"), refetchInterval: 20000 });
@@ -51,6 +52,7 @@ export default function FleetPage() {
               {!asg?.exists && <span className="muted small">Start the fleet from a game's Process tab.</span>}
             </div>
           </Card>
+          <DeadLetters />
           <Card title="Boxes" hint={`${asg?.instances?.length ?? 0} in the group`}>
             {asg?.instances?.length ? (
               <div className="table-wrap"><table className="t">

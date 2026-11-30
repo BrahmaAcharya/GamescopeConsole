@@ -10,7 +10,7 @@ from __future__ import annotations
 import heapq
 from dataclasses import dataclass, field
 
-OPEN = ("queued", "failed", "interrupted")
+OPEN = ("queued", "failed", "interrupted", "lost")
 
 
 @dataclass
@@ -19,7 +19,7 @@ class SimUnit:
     kind: str                        # camera | fusion | data
     window: str | None = None
     half: str | None = None
-    state: str = "queued"            # done | running | queued | waiting | failed | interrupted
+    state: str = "queued"            # done | running | queued | waiting | failed | interrupted | lost
     minutes: float = 30.0            # expected total minutes on its box type
     remaining: float | None = None   # running units: minutes still needed
     order: int = 0                   # queue order (plan order)

@@ -568,6 +568,8 @@ Born on eve2f r81: `h2aw06` read "Running" 37 minutes after its last heartbeat w
 - **Policy:** `DeadLetters` statement, ReceiveMessage / DeleteMessage / ChangeMessageVisibility on the dlq ONLY (pinned), + SetInstanceProtection + SuspendProcesses. Needs re-applying from Settings; until then the page says it cannot read the queue and the rest falls back.
 Tests: backend/tests/test_box_loss.py (18, moto) + 1 in test_iam_policy.py, full suite 217 passed; typecheck clean; seen on a seeded preview with AWS stubbed. Not tested against real AWS. NOT MERGED: branch `fleet/box-loss`, on the user's word. CV side: the same branch name in the CV repo.
 
+**MERGED into main 30 Nov (72d6fbe, the user's word on CV HANDOFF ein16-scrub-11; born again on ein16f, where the ASG's zone rebalance ended two busy boxes).** Conflicts: services/sync.py (main's `_live` and `box_lost` both kept) and this file. Backend 235 passed, 1 skipped, 3 failed -- the same three fail on main before the merge (test_iam_policy: `describe_availability_zones` unmapped; test_backfill_c19_and_monitor; the c19 events verdict test). Typecheck clean. To turn on (the user's): the operator policy from Settings, the worker role's three autoscaling actions, the container rebuilt, the next fleet start with the push tick.
+
 ### 6 Nov, best-view-1: PREVIEW HANDS THE GAME'S CALIBRATION TO THE RESHIP (CV HANDOFF best-view-1; user: "Yes, build it")
 Every events.csv row now carries `best_viewed_on` (`cam_01` .. `cam_04`), chosen from each camera's picture on the pitch (CV
 `pipeline/best_view.py`, `camera_views.json`). A zip built before it has no such file, and the zip holds no maps, so:

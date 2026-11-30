@@ -76,3 +76,27 @@ def test_refresh_and_reship_only_get_the_new_keywords_when_the_cv_takes_them():
     assert events.refresh_needed(OldCV, None, None, views=True) == ["old"]
     assert events.refresh_needed(NewCV, None, None, views=True) == ["views"]
     assert events._takes(NewCV.refresh_needed, "views") and not events._takes(OldCV.refresh_needed, "views")
+
+
+def test_the_source_flag_reaches_only_a_cv_that_takes_it():
+    """CV ein16-events-6: a zip without calib/video_sources.json is a change when the run's plans are held"""
+    class ViewsCV:
+        @staticmethod
+        def refresh_needed(zf, disp, views=False):
+            return ["views" if views else "no views"]
+
+    class SourcesCV:
+        @staticmethod
+        def refresh_needed(zf, disp, views=False, sources=False):
+            return [f"views {views}", f"sources {sources}"]
+    assert events.refresh_needed(ViewsCV, None, None, views=True, sources=True) == ["views"]
+    assert events.refresh_needed(SourcesCV, None, None, views=False, sources=True) == ["views False", "sources True"]
+    assert events.refresh_needed(SourcesCV, None, None) == ["views False", "sources False"]
+
+
+def test_the_apply_hands_the_runs_plans_to_a_reship_that_takes_them():
+    """the source time needs the run's clock: Apply passes job.plans only to a CV reship with `plans`"""
+    import inspect
+    src = inspect.getsource(events)
+    assert 'if job.plans and _takes(er.reship, "plans"):' in src and 'kw["plans"] = job.plans' in src
+    assert 'sources=bool(job.plans) and _takes(er.reship, "plans")' in src

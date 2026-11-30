@@ -1458,7 +1458,8 @@ def _preview(job: ApplyJob) -> None:
             # from before the per-player possession keys -- the next version rebuilds them
             disp = team_display_of(kits)
             with zipfile.ZipFile(zpath) as zf:
-                refresh = list(refresh_needed(er, zf, disp, views=calib_dir is not None))
+                refresh = list(refresh_needed(er, zf, disp, views=calib_dir is not None,
+                                              sources=bool(job.plans) and _takes(er.reship, "plans")))
             if ph in job.asked and not changed and not refresh and (score is None or score == base_start):
                 job.note(f"  {ph}: its newest zip ({hv.name}) carries every verdict -- nothing to apply")
                 continue
@@ -1468,6 +1469,8 @@ def _preview(job: ApplyJob) -> None:
                 job.note(f"  {hv.name} lacks {', '.join(refresh)}: the next version adds it")
             job.note(f"  {hv.name} + {len(doc['verdicts'])} verdict(s) -> {er.zip_name(clip, ver)}")
             kw = {"calib": calib_dir} if calib_dir is not None and _takes(er.reship, "calib") else {}
+            if job.plans and _takes(er.reship, "plans"):
+                kw["plans"] = job.plans         # CV ein16-events-6: best_view_source from the run's own clock
             r = er.reship(zpath, job.work / ph, ver, doc, score_start=score, work=job.work / f"w_{ph}",
                           python=sys.executable, repo=config.cv_repo(), log=job.log, team_display=disp, **kw)
             rows = classify(er.diff_rows(r["base_events_csv"], r["events_csv"]), zones)
@@ -1573,13 +1576,14 @@ def run_calibration(store_of, plans: list, work: Path, note) -> Path | None:
     return calib
 
 
-def refresh_needed(er, zf, disp, views: bool = False) -> list:
+def refresh_needed(er, zf, disp, views: bool = False, sources: bool = False) -> list:
     """What a new version changes beyond the verdicts: CV events_reship.refresh_needed (the display colours, the
-    per-player possession keys, stats.json; with `views` events without best_viewed_on); an older checkout answers
-    missing_current (stats.json alone)."""
+    per-player possession keys, stats.json; with `views` events without best_viewed_on; with `sources` events without
+    best_view_source, CV ein16-events-6); an older checkout answers missing_current (stats.json alone)."""
     fn = getattr(er, "refresh_needed", None)
     if fn is not None:
-        return list(fn(zf, disp, views=views) if _takes(fn, "views") else fn(zf, disp))
+        kw = {k: v for k, v in (("views", views), ("sources", sources)) if _takes(fn, k)}
+        return list(fn(zf, disp, **kw) if kw else fn(zf, disp))
     missing = getattr(er, "missing_current", lambda names: [])
     return list(missing(zf.namelist()))
 

@@ -583,6 +583,15 @@ Tests: backend/tests/test_best_view_calib.py (3). CV tests/test_best_view.py 10;
 pushed. NEXT, the user's: rebuild the container (it imports CV in-process), then eve2f Verify -> Preview -> Apply = v7, Ship.
 Checked on the real v6 with the merged code: every v6 column comes back identical, plus the column.
 
+### 30 Nov, ein16-events-6: APPLY HANDS THE RUN'S PLANS TO THE RESHIP (CV HANDOFF ein16-events-6; user: "Plz. build both and also ... mention the source and the time")
+Every events.csv row now also carries `best_view_source`: the `best_viewed_on` camera's own recording file and the time in it
+(`GX030026.MP4 19:44.4`; CV `pipeline/video_sources.py`, `calib/video_sources.json`), so an event is checked on the raw footage.
+A zip built before it has no map, and the map needs the run's clock, so Preview passes the job's plans: `kw["plans"] = job.plans`
+to CV `reship` and `sources=` to CV `refresh_needed` (a zip without the map reads "lacks events.csv best_view_source" and gets a
+next version -- which is also how ein16f's two new pass A laws reach a v2 with no verdict entered). Only to a CV that takes them
+(`_takes`). Tests: backend/tests/test_best_view_calib.py +2. NEXT, the user's: restart the container (it imports CV
+in-process), then ein16f Verify -> Preview -> Apply (h1 then h2) -> Ship.
+
 ## EDGE RECORD (16 Nov 2026; built from the CV-TwoCamera cloud thread, twocam-23 there)
 
 The user's design (CV-TwoCamera HANDOFF twocam-19 .. -23): a one-camera record from the phone or an NVR, its GPU work

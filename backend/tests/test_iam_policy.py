@@ -54,7 +54,8 @@ NO_PERMISSION = {"get_caller_identity", "register_client", "start_device_authori
                  "get_role_credentials", "get_paginator"}
 # non-AWS helpers with AWS-shaped names, and a box-side call the console never makes
 NOT_CONSOLE = {"delete_object",
-               "create_task", "delete_cookie", "get_current_head", "get_current_revision", "get_ffmpeg_exe"}
+               "create_task", "delete_cookie", "get_current_head", "get_current_revision", "get_ffmpeg_exe",
+               "send_signal"}                                     # Popen.send_signal: the calibration tool's stop
 VERBS = re.compile(r"\.((?:describe|get|put|list|create|update|delete|run|terminate|send|attach|assume|generate|head|"
                    r"start|register|upload|download|change|receive|purge|modify|copy|tag)_[a-z0-9_]+)\(")
 

@@ -11,8 +11,9 @@ RUN npm run build
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     CONSOLE_DATA_DIR=/data CONSOLE_CV_REPO=/cv CONSOLE_STATIC_DIR=/app/frontend/dist
-# git: the code push packs the mounted checkout (tracked files + uncommitted changes); libgl for OpenCV
-RUN apt-get update && apt-get install -y --no-install-recommends git libglib2.0-0 libgl1 ca-certificates \
+# git: the code push packs the mounted checkout (tracked files + uncommitted changes); libgl for OpenCV; ffmpeg for
+# ffprobe: GamescopeCalib's tool reads each clip's colour tags with it (BT.709 cuts decode 4.3 grey levels off without)
+RUN apt-get update && apt-get install -y --no-install-recommends git libglib2.0-0 libgl1 ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && git config --system --add safe.directory /cv \
     && git config --system --add safe.directory /twocam

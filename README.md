@@ -197,6 +197,7 @@ The console needs these in the CV checkout (all opt-in; every existing command i
 | Re-runs (`rerun` message field, `<uid>@r<id>` units, `RERUN_SUPPORTED`) | `pipeline/match_worker.py`, `match_deliver.py data --rerun` |
 | Calibration sample + copy of the originals | `match_ingest.py sample` / `copy`, `pipeline/match_ingest.py` |
 | The calibration prep on a box (8 + 8b + 9c of the sample) + its unpack | `calib_prep.py box` / `unpack`, `pipeline/calib_prep.py`, ingest_box.sh mode `prep` |
+| The auto calibration (card 4; GamescopeCalib's tool + exporter in this container, mounted at `/gscalib`, the calibration folders at `/calibration`, the tool's page on 127.0.0.1:8766) | `services/autocal.py`, `scripts/gscalib_tool.py`; GamescopeCalib `calibtool`, `tools/export_cv.py` |
 | S3 footage sources (`root_path`) | `pipeline/drive_fetch.py` |
 | Box modes, Secrets Manager credentials, client roles, live log every 30 s | `cloud/match/ingest_box.sh`, `deliver_box.sh` |
 | Verify: re-event a delivered zip; the hub's verdicts in every data build; the crop index cache | `pipeline/events_reship.py`, `match_deliver.build_data(hitl_of=)`, `pipeline/fetch_crops.py` |

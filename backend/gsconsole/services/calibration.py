@@ -1,9 +1,11 @@
 """Calibration hand-off: a sample to calibrate on your machine, then the calibrated folder back into a rig bundle.
 
 The sample: every camera cut on the same instant (the kick-offs you marked give a coarse clock) -- the box writes
-<match>/sample/<camera>.mp4 + sync_cut_<clip>.json. You calibrate with the usual doors (preflight / run_clip / run_calib
-W / define_roi / autocalib_mark), then upload rig.json + calib/. The console checks the doors' outputs, re-roots the
-paths, bundles it exactly as match_worker.bundle does, and writes the frame-lock block of the match config:
+<match>/sample/<camera>.mp4 + sync_cut_<clip>.json. You click the outlines (define_roi), a box prepares the clip, then
+the auto calibration (services/autocal.py: GamescopeCalib in this container, autocal-1) exports the maps and the
+frame-lock into the folder and takes it -- or, the hand route, run_calib W + autocalib_mark F and upload rig.json +
+calib/. Either way the console checks the doors' outputs, re-roots the paths, bundles it exactly as
+match_worker.bundle does, and writes the frame-lock block of the match config:
   lock = {cut: calib/sync_cut_<clip>.json, sync: calib/sync_<clip>.json, chapter: {camera: chapter}}
 """
 from __future__ import annotations
@@ -107,13 +109,14 @@ def checklist(folder: Path, rig: dict, cams: list[str], clip: str) -> list[dict]
             ent = sj.get("cams", {})
             assumed = [c for c, e in ent.items() if e.get("assumed") or e.get("coarse")]
             need = [c for c in rig.get("cams", []) if c != rig.get("ref_cam") and c not in ent]
-            add("framelock", "Frame-lock (W anchors)", not assumed and not need,
+            add("framelock", "Frame-lock", not assumed and not need,
                 ("still assumed / coarse: " + ", ".join(assumed) if assumed else "") +
-                (" missing: " + ", ".join(need) if need else "") or "measured anchors for every camera")
+                (" missing: " + ", ".join(need) if need else "") or "measured for every camera")
         except ValueError:
-            add("framelock", "Frame-lock (W anchors)", False, f"calib/sync_{clip}.json is not valid JSON")
+            add("framelock", "Frame-lock", False, f"calib/sync_{clip}.json is not valid JSON")
     else:
-        add("framelock", "Frame-lock (W anchors)", False, f"calib/sync_{clip}.json not found -- press W in run_calib")
+        add("framelock", "Frame-lock", False, f"calib/sync_{clip}.json not found -- the auto calibration's export "
+                                              "writes it (the hand route: W in run_calib)")
     add("cut", "Sample cut record", (calib / f"sync_cut_{clip}.json").exists(), f"calib/sync_cut_{clip}.json (from the sample download)")
     add("kits", "Team kit colours", (calib / "kits.json").exists(), "calib/kits.json", warn=True)
     dims = rig.get("dims")
@@ -216,8 +219,9 @@ def rig_template(slug: str, cams: list[str], ref: str, folder_hint: str, dims_js
     rig = {"data_root": base, "out_root": f"{base}\\out", "calib_root": f"{base}\\calib", "cams": cams,
            "ref_cam": ref, "autocalib": True, "era_chain": True, "kits": "auto", "videos": False, "box_law": True,
            "ocr_backend": "none", "ground_fit": True, "cache_dir": f"{base}\\out\\fusion\\cache",
-           "_note": f"Gamescope console: calibration sample for {slug}. Click the outlines, prepare on a box, W, "
-                    f"autocalib_mark, then upload rig.json + calib/."}
+           "_note": f"Gamescope console: calibration sample for {slug}. Click the outlines, prepare on a box, then "
+                    f"the Calibration tab's auto calibration (the hand route: W, autocalib_mark F, upload rig.json + "
+                    f"calib/)."}
     if dims_json:
         rig["dims"] = f"{base}\\calib\\pitch_dims.json"
     return rig

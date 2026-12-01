@@ -614,3 +614,43 @@ profile + spot market, defaults unchanged), config (`twocam_repo`, the `/twocam`
 Game, Source. Tests: `tests/test_edge.py` 6 (the inventory, the job, the labels, the worker's own unit list, the whole
 journey on moto); the suite 206 passed (+ the c19 events test that fails without these changes too). Looked at in the
 dev preview (seeded SQLite): the journey, Kit, Process, the unit drawer. NOT run against AWS.
+
+## AUTO CALIBRATION IN THE CONSOLE (1 Dec 2026, autocal-1; CV docs/calib_thread_autocal_in_console.md)
+
+The GamescopeCalib thread's note (`GamescopeCalib\docs\main_thread_autocalib_in_pipeline.md`) asked for its auto run in
+place of the hand route (run_calib W + autocalib_mark F). The user asked whether it could live IN the Console, both
+being browser tools, and said to build it. Built: GamescopeCalib's own tool runs inside this container.
+
+- **Mounts** (docker-compose): GamescopeCalib read-only at `/gscalib` (`GSCALIB_REPO`), the calibration folders at
+  `/calibration` (`CALIB_ROOT`, default `D:/Gamescope/calibration`, read + written), the tool's page published on
+  `127.0.0.1:8766` only. The image gains `ffmpeg` (the tool's ffprobe colour check). GamescopeCalib's work (sessions,
+  saved rigs, the export's staging, the tool's log) lives on the data volume, `<data>/gscalib`.
+- **Card 4 = "The maps: auto calibration"** (`pages/game/AutoCalibrate.tsx`, `services/autocal.py`, routes in
+  `api/calibration.py`):
+  1. **Auto calibrate** first unpacks the prep box's tar from the hub into the folder when the box's work is missing,
+     or older than the latest prep box (CV `calib_prep.unpack_result`, mtimes kept).
+  2. It writes the typed size into `calib\pitch_dims.json` and rig.json `dims` (`.bak` copies kept).
+  3. It starts the tool (`scripts/gscalib_tool.py`: `python -m calibtool` with its server bound to 0.0.0.0 in the
+     container), and the tool's auto run starts at once.
+  - The card polls `GET /api/auto` through the backend.
+  - At the names door it lists each camera's clicks; the user clicks in the tool's own page and presses Continue there.
+  - PASS: **Export and use this calibration** runs `tools/export_cv.py --write --sync-constant --near-camera <the
+    user's choice>`, then hands the folder's rig.json + calib/** to the upload's own check and bundling
+    (`_take_folder`, shared with card 5).
+  - A flat-map-only refusal shows a reason box (`--accept-flat`).
+  - Ready: the tool closes.
+- **The hand route** is folded under card 4 as the fallback; card 5 (upload) stays for it.
+- **One tool at a time** (one port). New outlines or a new prep run close it. Its session stays on disk, so "Go on from
+  the names door" resumes.
+- **Checked:**
+  - the launcher on the laptop on ein16, read-only with scratch work roots: the tool opened, the auto run started
+    itself and stopped at the names door for camera_04 at 147 s; a foreign Host header got 403;
+  - the export call against ein16's saved rig v002, stage only: the flat refusal, then OK with a reason;
+  - the card in a seeded local preview (folder checks, the door, PASS + flat refusal).
+- **Tests:** `tests/test_autocal.py` 16. The suite's 4 failures predate this work: three c19 data tests, and the IAM
+  scan's `describe_availability_zones` from 7c81b44 (`send_signal` was added to its non-AWS list).
+- **NOT run in the container yet. Next, the user's:**
+  1. rebuild with `$env:AWS_DIR = "D:\Gamescope\Keys\console"`, then
+     `docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build`;
+  2. the first auto calibration on the next game's card 4;
+  3. watch the decode (opencv-headless's avcodec) and Docker's memory against the 337.7 s laptop run.

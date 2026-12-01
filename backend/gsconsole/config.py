@@ -143,6 +143,36 @@ def twocam_repo() -> Path | None:
     return p if (p / "cloud" / "edge_worker.py").is_file() else None
 
 
+def gscalib_repo() -> Path | None:
+    """GamescopeCalib (mounted read-only at /gscalib in the container): its calibration tool and exporter run here for
+    the Calibration tab's auto run (autocal-1). None when absent -- the tab then shows the hand route only."""
+    p = os.environ.get("CONSOLE_GSCALIB_REPO") or ("/gscalib" if Path("/gscalib/calibtool").exists()
+                                                   else r"D:\Gamescope\GamescopeCalib")
+    p = Path(p)
+    return p if (p / "calibtool" / "auto.py").is_file() and (p / "tools" / "export_cv.py").is_file() else None
+
+
+def calib_host() -> str:
+    """The laptop's calibration folders as the laptop sees them (rig.json's paths are the laptop's)."""
+    return os.environ.get("CONSOLE_CALIB_HOST", "").strip() or r"D:\Gamescope\calibration"
+
+
+def calib_dir() -> Path | None:
+    """The same folders as this process sees them (mounted at /calibration in the container; the folder itself on a
+    Windows dev run): the auto run reads the clips, outlines and the box's work there and the export writes the maps
+    back. None when not mounted."""
+    p = os.environ.get("CONSOLE_CALIB_DIR", "").strip()
+    if not p:
+        p = "/calibration" if Path("/calibration").is_dir() else (calib_host() if os.name == "nt" else "")
+    return Path(p) if p and Path(p).is_dir() else None
+
+
+def gscalib_port() -> int:
+    """The calibration tool's port: the same number inside the container and on the laptop (docker-compose publishes
+    127.0.0.1:8766 -- not the tool's own default 8765, which a tool opened on the laptop may hold), so the page the browser opens answers to its own address."""
+    return int(os.environ.get("CONSOLE_GSCALIB_PORT", "8766"))
+
+
 def cv_host() -> str:
     """The same CV checkout as the HOST sees it (D:\\Gamescope\\CV): the Slice page prints the commands that open
     inspect_rig / scrubviz, and the user runs them outside the container. '' when no checkout is known."""

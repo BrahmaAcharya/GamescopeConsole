@@ -89,7 +89,7 @@ def _calibration_state(cal, imported) -> tuple[str, str]:
         prep = (getattr(cal, "prep", None) or {}).get("state")
         if cal.state == "sample_ready" and prep:
             return "now", {"outlines": "outlines uploaded -- prepare on a box", "running": "a box is preparing the clip",
-                           "ready": "the box's work is ready -- download it, then autocalib_mark",
+                           "ready": "the box's work is ready -- auto calibrate on the Calibration tab",
                            "failed": "the prep box failed -- see the Calibration tab"}.get(prep, prep)
         return "now", {"sample_running": "cutting the calibration clip", "sample_ready": "calibration clip ready to download",
                        "uploaded": "checking the upload"}.get(cal.state, cal.state)

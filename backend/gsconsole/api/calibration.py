@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import tarfile
 import zipfile
 from pathlib import Path
@@ -13,10 +14,10 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from .. import cv, models
+from .. import config, cv, models
 from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
 from ..services import calibration as calsvc
-from ..services import boxes, fleet, journey, matchcfg, runs
+from ..services import autocal, boxes, fleet, journey, matchcfg, runs
 
 router = APIRouter(tags=["calibration"])
 FPS = 30000 / 1001
@@ -270,6 +271,7 @@ async def upload_outlines(slug: str, paths: str = Form(...), files: list[UploadF
     cv.hub_store(env, cs.aws(env.region)).put_bytes(f"{g.slug}/{cp.OUTLINES_KEY}", cp.outlines_tar(folder, rig))
     cal.prep = {"state": "outlines", "files": kept, "cams": cams, "checks": checks, "kits": (folder / "calib" / "kits.json").exists(),
                 "outlines_at": models.now().isoformat(), "by": cs.identity.arn}
+    autocal.close_tool(g.slug)              # an auto run on the old outlines (its session stays on disk)
     audit(s, cs, "calibration.outlines", entity="calibration", entity_id=cal.id, game_id=g.id,
           details={"files": len(kept), "bytes": total, "kits": cal.prep["kits"]})
     return {"calibration": _view(cal)}
@@ -308,9 +310,10 @@ def start_prep(slug: str, body: PrepIn, cs=Depends(require_session), s: Session 
     s.add(run)
     s.flush()
     prep.update(state="running", run_id=run.id, started_at=models.now().isoformat(), itype=body.itype)
-    for k in ("error", "summary", "ready_at"):
+    for k in ("error", "summary", "ready_at", "auto"):
         prep.pop(k, None)
     cal.prep = prep
+    autocal.close_tool(g.slug)              # an auto run on the old box work
     audit(s, cs, "calibration.prep", entity="calibration", entity_id=cal.id, game_id=g.id,
           details={"instance": r["instance_id"], "itype": body.itype})
     return {"calibration": _view(cal), "run": models.as_dict(run)}
@@ -348,6 +351,14 @@ async def upload(slug: str, paths: str = Form(...), files: list[UploadFile] = Fi
         s.flush()
     folder = calsvc.work_dir(g.slug, cal.id)
     kept, total = await _save_upload(json.loads(paths), files, folder)
+    return _take_folder(s, g, env, cs, cal, folder, kept, total, "calibration.upload")
+
+
+def _take_folder(s: Session, g: models.Game, env: models.Environment, cs, cal: models.Calibration, folder: Path,
+                 kept: list, total: int, action: str, details: dict | None = None) -> dict:
+    """The upload's check and bundling of a calibration folder copy (rig.json + calib/** in `folder`): the doors'
+    checklist, and when nothing is missing the rig bundle into the hub + the library, the frame-lock block, ready.
+    Shared by the upload (card 5) and the auto calibration's export."""
     try:
         rig = json.loads((folder / "rig.json").read_text(encoding="utf-8-sig"))
     except ValueError as e:
@@ -379,7 +390,212 @@ async def upload(slug: str, paths: str = Form(...), files: list[UploadFile] = Fi
         g.reference_camera = rig.get("ref_cam") or g.reference_camera
         if g.stage in ("calibration", "copy"):
             g.stage = "plan"
-    audit(s, cs, "calibration.upload", entity="calibration", entity_id=cal.id, game_id=g.id,
-          details={"files": len(kept), "bytes": total, "missing": [m["key"] for m in missing], "bundle": cal.bundle_key})
+    audit(s, cs, action, entity="calibration", entity_id=cal.id, game_id=g.id,
+          details={"files": len(kept), "bytes": total, "missing": [m["key"] for m in missing], "bundle": cal.bundle_key,
+                   **(details or {})})
     out["calibration"] = _view(cal)
+    return out
+
+
+# ── the auto calibration (autocal-1): GamescopeCalib's tool in this container, on the laptop's folder ──────────────
+
+def _auto_ctx(s: Session, slug: str, page_folder: str | None = None):
+    """(game, calibration, clip, cams, laptop folder, this process's folder) -- or a 409 in words."""
+    g = runs.calibration_holder(s, game_by_slug(s, slug))
+    cal = _active(s, g)
+    if not cal or not (cal.sample or {}).get("start"):
+        raise HTTPException(409, "cut the calibration clip first")
+    sample = cal.sample or {}
+    if sample.get("imported"):
+        raise HTTPException(409, "this game runs on an imported rig -- nothing to calibrate")
+    if sample.get("reuse_from"):
+        raise HTTPException(409, f"this game reuses {sample['reuse_from']}'s calibration: its maps came with it -- "
+                                 "do the frame-lock (W) and upload the folder")
+    clip = sample.get("clip") or calsvc.sample_name(g.slug)
+    cams = sorted(sample["start"])
+    prep_folder = calsvc.prep_dir(g.slug, cal.id)
+    laptop = autocal.laptop_folder(prep_folder if (prep_folder / "rig.json").exists() else None, page_folder, g.slug)
+    return g, cal, clip, cams, laptop, autocal.here(laptop)
+
+
+def _auto_folder(laptop: str, folder: Path | None) -> Path:
+    why = autocal.available()
+    if why:
+        raise HTTPException(409, why)
+    if folder is None:
+        raise HTTPException(409, f"{laptop} is not under {config.calib_host()}, the folder the Console can see -- "
+                                 "put the calibration folder there (the default) or use the hand route")
+    if not folder.is_dir():
+        raise HTTPException(409, f"{laptop} is not there yet -- run card 2's download script and unzip setup.zip")
+    return folder
+
+
+@router.get("/api/games/{slug}/calibration/auto")
+def auto_get(slug: str, folder: str | None = None, _=Depends(require_session), s: Session = Depends(get_db)):
+    """What the auto run needs, the tool, and the run (live from the tool, else its last report)."""
+    g, cal, clip, cams, laptop, here = _auto_ctx(s, slug, folder)
+    out = {"available": autocal.available() is None, "why": autocal.available(), "laptop": laptop, "clip": clip,
+           "cams": cams, "params": (cal.prep or {}).get("auto") or {}, "tool": autocal.tool_state(g.slug)}
+    if out["why"] or here is None or not here.is_dir():
+        out["why"] = out["why"] or (f"{laptop} is not under {config.calib_host()}, the folder the Console can see"
+                                    if here is None else f"{laptop} is not there yet -- run card 2's download script")
+        return out
+    try:
+        rig = autocal.read_rig(here)
+    except autocal.AutoError as e:
+        out["why"] = str(e)
+        return out
+    prep_ready = (cal.prep or {}).get("state") == "ready"
+    out.update(checks=autocal.checks(here, rig, cams, clip, prep_ready, autocal.prep_since(cal.prep)),
+               size=autocal.read_dims(here), exported_sync=autocal.exported_sync(here, clip),
+               layout=autocal.layout_problem(rig, laptop), run=autocal.run_status(g.slug, here, clip),
+               tool_log=autocal.log_tail(g.slug) if out["tool"].get("mine") else "")
+    return out
+
+
+class AutoIn(BaseModel):
+    folder: str | None = None
+    length: float | None = None
+    width: float | None = None
+    near_camera: str | None = None
+    restart: bool = False            # start again from the beginning even when a run waits at the names door
+
+
+@router.post("/api/games/{slug}/calibration/auto")
+def auto_start(slug: str, body: AutoIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """The auto run: the box's work into the folder when missing, the pitch size, then the tool with its auto run."""
+    g, cal, clip, cams, laptop, here = _auto_ctx(s, slug, body.folder)
+    folder = _auto_folder(laptop, here)
+    env = environment_for(s, g.environment_id)
+    rig = autocal.read_rig(folder)
+    for why in (autocal.layout_problem(rig, laptop), None if rig.get("autocalib") else
+                'rig.json has no "autocalib": true -- unzip setup.zip again'):
+        if why:
+            raise HTTPException(409, why)
+    if body.near_camera and body.near_camera not in cams:
+        raise HTTPException(400, f"{body.near_camera} is not one of this game's cameras ({', '.join(cams)})")
+    missing = [c for c in autocal.checks(folder, rig, cams, clip, True) if c["state"] == "missing"]
+    if missing:
+        raise HTTPException(409, "the folder is not ready: " + "; ".join(f"{c['label']} ({c['detail']})" for c in missing))
+    try:
+        if body.length is not None or body.width is not None:
+            if body.length is None or body.width is None:
+                raise HTTPException(400, "give the pitch length and width, or neither")
+            autocal.write_dims(folder, laptop, float(body.length), float(body.width))
+        dims = autocal.read_dims(folder)
+        if not dims:
+            raise HTTPException(400, "type the pitch size (measured, goal line to goal line and touchline to touchline)")
+        unpacked = None
+        if autocal.box_work_missing(folder, cams, clip, autocal.prep_since(cal.prep)):
+            if (cal.prep or {}).get("state") != "ready":
+                raise HTTPException(409, "the box's work is not in the folder and the prep box has not finished")
+            cp = cv.mod("calib_prep")
+            tmp = autocal.work_root() / f"prep_{g.slug}.tar.gz"
+            if not cv.hub_store(env, cs.aws(env.region)).get_file(f"{g.slug}/{cp.RESULT_KEY}", tmp):
+                raise HTTPException(409, "the prep box's result is not in the hub -- prepare on a box again")
+            try:
+                res = autocal.unpack_box_work(tmp, folder, laptop)
+            finally:
+                tmp.unlink(missing_ok=True)
+            unpacked = {"written": len(res["written"]), "kept_local": res["kept_local"]}
+        opts = {"length": dims["length"], "width": dims["width"], "promote": True, "restart": bool(body.restart)}
+        tool = autocal.start_tool(g.slug, folder, clip, opts)
+    except autocal.AutoError as e:
+        raise HTTPException(e.status, str(e)) from None
+    prep = dict(cal.prep or {})
+    params = dict(prep.get("auto") or {})
+    params.update(started_at=models.now().isoformat(), by=cs.identity.arn, length=dims["length"], width=dims["width"],
+                  folder=laptop, unpacked=unpacked)
+    if body.near_camera:
+        params["near_camera"] = body.near_camera
+    params.pop("export", None)
+    prep["auto"] = params
+    cal.prep = prep
+    audit(s, cs, "calibration.auto", entity="calibration", entity_id=cal.id, game_id=g.id,
+          details={"folder": laptop, "size": [dims["length"], dims["width"]], "near_camera": body.near_camera,
+                   "restart": body.restart, "unpacked": unpacked, "tool": tool})
+    return {"params": params, "tool": autocal.tool_state(g.slug)}
+
+
+class AutoToolIn(BaseModel):
+    op: str                           # stop (the run, between steps) | open (the tool, no run) | close (the tool)
+    folder: str | None = None
+
+
+@router.post("/api/games/{slug}/calibration/auto/tool")
+def auto_tool(slug: str, body: AutoToolIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    g, cal, clip, cams, laptop, here = _auto_ctx(s, slug, body.folder)
+    try:
+        if body.op == "stop":
+            try:
+                autocal.tool_post("/api/auto", {"op": "stop"})
+            except autocal.ToolDown:
+                raise HTTPException(409, "the calibration tool is not open") from None
+        elif body.op == "open":
+            autocal.start_tool(g.slug, _auto_folder(laptop, here), clip, None)
+        elif body.op == "close":
+            autocal.close_tool(g.slug)
+        else:
+            raise HTTPException(400, "op is stop, open or close")
+    except autocal.AutoError as e:
+        raise HTTPException(e.status, str(e)) from None
+    audit(s, cs, f"calibration.auto_{body.op}", entity="calibration", entity_id=cal.id, game_id=g.id, details={})
+    return {"tool": autocal.tool_state(g.slug)}
+
+
+class AutoExportIn(BaseModel):
+    near_camera: str | None = None
+    accept_flat: str | None = None    # the reason, when the flat maps miss the rig's crowned ground beyond the limits
+    folder: str | None = None
+
+
+@router.post("/api/games/{slug}/calibration/auto/export")
+def auto_export(slug: str, body: AutoExportIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """A PASS rig into the folder's calib/ (GamescopeCalib's tools/export_cv.py --write), then the folder checked and
+    bundled exactly as an upload."""
+    g, cal, clip, cams, laptop, here = _auto_ctx(s, slug, body.folder)
+    folder = _auto_folder(laptop, here)
+    env = environment_for(s, g.environment_id)
+    prep = dict(cal.prep or {})
+    params = dict(prep.get("auto") or {})
+    near = body.near_camera or params.get("near_camera")
+    if not near or near not in cams:
+        raise HTTPException(400, "name the near camera: a camera at one end of the pitch (the near goal is the end it "
+                                 f"stands at) -- one of {', '.join(cams)}")
+    reason = (body.accept_flat or "").strip() or None
+    st = autocal.run_status(g.slug, folder, clip)
+    if (st or {}).get("state") != "done" or autocal.verdict(st) != "PASS" or not autocal.rig_path(st):
+        raise HTTPException(409, "only a finished run with the verdict PASS is exported" +
+                            (f" (now: {st.get('state')}{', ' + autocal.verdict(st) if autocal.verdict(st) else ''})"
+                             if st else ""))
+    try:
+        ex = autocal.run_export(g.slug, folder, clip, autocal.rig_path(st), near, reason)
+    except autocal.AutoError as e:
+        raise HTTPException(e.status, str(e)) from None
+    params.update(near_camera=near, export=ex)
+    prep["auto"] = params
+    cal.prep = prep
+    audit(s, cs, "calibration.auto_export", entity="calibration", entity_id=cal.id, game_id=g.id,
+          details={"near_camera": near, "accept_flat": reason, "code": ex["code"], "refused": ex["refused"],
+                   "written": len(ex["written"]), "rig": autocal.rig_path(st)})
+    if not ex["ok"]:
+        return {"export": ex, "calibration": _view(cal)}
+    # the folder now holds the maps: take it exactly as an upload (card 5)
+    files = autocal.folder_files(folder)
+    total = sum(p.stat().st_size for _, p in files)
+    if total > 200 * 2 ** 20:
+        raise HTTPException(413, "the folder's rig.json + calib/ pass 200 MB -- move stray files out of calib/")
+    work = calsvc.work_dir(g.slug, cal.id)
+    calsvc.clear(work)
+    kept = []
+    for rel, p in files:
+        dst = work / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, dst)                # mtimes kept: preflight's freshness runs on them
+        kept.append({"path": rel, "size": p.stat().st_size})
+    out = _take_folder(s, g, env, cs, cal, work, kept, total, "calibration.auto_bundle",
+                       {"rig": autocal.rig_path(st), "near_camera": near})
+    if out["calibration"]["state"] == "ready":
+        autocal.close_tool(g.slug)          # its session, report and rig stay on the data volume
+    out["export"] = ex
     return out

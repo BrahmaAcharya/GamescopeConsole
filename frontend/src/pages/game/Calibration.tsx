@@ -8,6 +8,7 @@ import { BoxesUp } from "../../components/BoxesUp";
 import { Card, Checklist, Code, ErrorNote, Field, Loading, Pill, useToast } from "../../components/ui";
 import { IFolder } from "../../components/icons";
 import { Moments } from "./Marks";
+import { AutoCalibrate } from "./AutoCalibrate";
 
 const KEEP = (rel: string) => {
   const p = rel.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -114,7 +115,7 @@ export default function Calibration({ game }: { game: any }) {
       {game.role === "game" && <Moments game={game} />}
       <Card title="Calibration" hint="a short clip from every camera, calibrated on your machine"
         right={state === "ready" ? <><Pill state="ready">Ready</Pill><button className="btn sm" onClick={() => nav(`/games/${game.slug}/plan`)}>Next: plan and cut</button></> : <Pill state={state} />}>
-        <div className="note small">Calibration sets the cameras' maps and their shared clock (the W anchors). The windows are cut on that clock, so it comes before planning.</div>
+        <div className="note small">Calibration sets the cameras' maps and their shared clock (the frame-lock). The windows are cut on that clock, so it comes before planning.</div>
         {cal?.sample?.imported && <div className="note ok small">Imported: this game ran on the rig calibrated for {cal.sample.clip} (lock <code>{cal.lock?.sync}</code>, bundle <code>{cal.bundle_hash}</code>).</div>}
         {state === "ready" && cal?.bundle_key && (cal.library_key
           ? <div className="note ok small">Kept permanently at <code>{cal.library_key}</code>, so later games can use it.</div>
@@ -191,7 +192,6 @@ export default function Calibration({ game }: { game: any }) {
                   </select>
                   <button className="btn" disabled={!prep || prep.state === "running" || busy === "prep"} onClick={startPrep}>{busy === "prep" ? "Starting…" : prep?.state === "ready" || prep?.state === "failed" ? "Prepare again" : "Prepare on a box"}</button>
                 </div></li>
-              <li>While it runs, the frame-lock (it needs no box; autocalib_mark refuses without it): <code>python run_calib.py --config "{folder}\rig.json" --clip {clip}</code> -- Tab to each camera, a sharp event, dial, then <b>W</b>.</li>
             </ol>
             <ErrorNote error={perr} />
             {prep?.state === "failed" && <div className="note bad small">The prep box failed: {prep.error}. Its log is below; fix what it names (often an outline) and prepare again.</div>}
@@ -201,25 +201,32 @@ export default function Calibration({ game }: { game: any }) {
         )}
       </Card>
 
-      <Card title="4 · Get the box's work, then the maps" hint="sway, boxes, tracks and ball into the folder; the crops stay on the box">
-        {prep?.state === "ready" ? (
+      <Card title="4 · The maps: auto calibration" hint="GamescopeCalib runs here, on your calibration folder; it asks for clicks only where it must">
+        {reused ? <p className="muted">Not needed for a reused calibration.</p>
+          : prep?.state !== "ready" ? <p className="muted">Appears when the box has finished.</p> : (
           <div className="stack">
             {prep.summary?.cams && <div className="small">{Object.entries(prep.summary.cams).map(([c, v]: [string, any]) => `${c}: ${v.tracks} tracks over ${v.frames} frames`).join(" · ")}</div>}
-            {prep.summary?.kits === "measured" && <div className="note small">The box measured the kit colours: check its contact sheet <code>{folder}\out\kits_preview_{clip}.jpg</code> after the unpack (one row of crops per colour band). A white or black kit needs the shirt model by hand; the Kit colours tab decides the game.</div>}
-            <div className="row"><button className="btn ghost" onClick={prepLinks} disabled={busy === "pdl"}>{busy === "pdl" ? "…" : "Get the download script"}</button></div>
-            <ErrorNote error={derr} />
-            {prepDl && <><p className="small">Run this in PowerShell from the CV checkout (link valid {prepDl.expires_hours} h): it downloads the box's work into <code>{folder}</code> and unpacks it.</p><Code text={prepDl.script} /></>}
-            <p className="small">The unpack prints the next doors. In order:</p>
-            <ol className="small" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
-              <li>The frame-lock, if you did not do it while the box ran -- <b>autocalib_mark refuses without it</b>: <code>python run_calib.py --config "{folder}\rig.json" --clip {clip}</code> (dial, then <b>W</b>).</li>
-              <li>The identity links and painted lines (<b>F</b> fits the maps): <code>python autocalib_mark.py --config "{folder}\rig.json" --clip {clip}</code></li>
-              <li>Upload the folder below.</li>
-            </ol>
+            {prep.summary?.kits === "measured" && <div className="note small">The box measured the kit colours: check its contact sheet <code>{folder}\out\kits_preview_{clip}.jpg</code> once its work is in the folder (one row of crops per colour band). A white or black kit needs the shirt model by hand; the Kit colours tab decides the game.</div>}
+            <AutoCalibrate game={game} folder={folder} onReady={refresh} />
+            <details>
+              <summary className="small" style={{ cursor: "pointer" }}><b>The hand route</b> -- the fallback for a FAIL, or a camera the auto run cannot solve</summary>
+              <div className="stack" style={{ marginTop: 8 }}>
+                <div className="row"><button className="btn ghost" onClick={prepLinks} disabled={busy === "pdl"}>{busy === "pdl" ? "…" : "Get the download script"}</button>
+                  <span className="small muted">Only when the box's work is not in the folder yet (the auto run fetches it itself).</span></div>
+                <ErrorNote error={derr} />
+                {prepDl && <><p className="small">Run this in PowerShell from the CV checkout (link valid {prepDl.expires_hours} h): it downloads the box's work into <code>{folder}</code> and unpacks it.</p><Code text={prepDl.script} /></>}
+                <ol className="small" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
+                  <li>The frame-lock -- <b>autocalib_mark refuses without it</b>: <code>python run_calib.py --config "{folder}\rig.json" --clip {clip}</code> (Tab to each camera, a sharp event, dial, then <b>W</b>).</li>
+                  <li>The identity links and painted lines (<b>F</b> fits the maps): <code>python autocalib_mark.py --config "{folder}\rig.json" --clip {clip}</code>. Never F on a folder the auto run exported into: run the auto calibration again instead.</li>
+                  <li>Upload the folder (card 5).</li>
+                </ol>
+              </div>
+            </details>
           </div>
-        ) : <p className="muted">{reused ? "Not needed for a reused calibration." : "Appears when the box has finished."}</p>}
+        )}
       </Card>
 
-      <Card title="5 · Upload the calibrated folder" hint="only rig.json and calib/ are sent">
+      <Card title="5 · Upload the calibrated folder" hint="the hand route -- the auto calibration bundles the folder itself; only rig.json and calib/ are sent">
         <div className="row">
           <label className="btn ghost"><IFolder />Choose the calibration folder
             <input type="file" hidden multiple {...({ webkitdirectory: "", directory: "" } as any)} onChange={(e) => setFiles(Array.from(e.target.files || []))} /></label>

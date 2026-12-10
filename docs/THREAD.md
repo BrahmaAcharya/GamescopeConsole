@@ -683,3 +683,10 @@ for every setup: assume for 1 h, again under 40 min left; links `min(1800, crede
 it can START within the lifetime (new 6.6: 4 parts first, then by measured speed, cap 50); test 4 adds a full file at
 1 Mbit/s. (2) Field staff will not pair Drive: no Drive on field phones; they keep every recording, the 4K included,
 until `processing.json` says `done`; a failed S3 upload = the USB copy as today (7.3).
+
+capture-1d (10 Dec): the MobileApp thread's six wording edits (`MobileApp\ADDENDUM_FIXES_TO_CV.md`; CAPTURE_API.md is
+now 1.1, in line with the addendum) all taken: version 1.1, "this one wins on S3 and processing (sections 8 to 11)",
+the eu-west-2 sentence gone, 2.4 = one line (8.5 creates no match-video record and starts nothing), UPLOAD_RESTARTED
+from 8.3 / 8.4 only (8.2 cannot see the loss; the phone's PUT gets 404 NoSuchUpload), `partsReceived` as ranges, 7.1
+also from a signed-in joined phone. Their "which files a recording needs is your call": we process a recording with
+`mosaic.mp4`, `coords.jsonl` and `proxy.mp4` (the edge game's NEEDED); the rest optional; without one of them, a USB copy.

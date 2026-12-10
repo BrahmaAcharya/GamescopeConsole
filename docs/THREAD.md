@@ -704,3 +704,12 @@ the two values to send. `show`, `check-link -Url` (regional address, no SDK chec
 <= 1800 s; checked offline on a good and a bad link), `check-upload -Prefix [-Sha]` (manifest vs the objects),
 `list-test`. Addendum: test 8 = 401 PASS_INVALID (the app team's choice), capture-test/ raises no events. Nothing run
 against AWS.
+
+capture-1f (10 Dec): SET UP in AWS by the user (`capture_s3.ps1 -Action setup`): the app team's API runs as the ECS
+task role `GameScopeEcsClusterStack-TaskRole30FC0FBB-X0tJMxxZH5S4` in our own account 047824596258, so the inline
+policy `gamescope-capture-sign` sits on that role (checked: Objects / List / NotProcessing as designed) and no signer
+role exists. Bucket `gamescope-capture-047824596258` us-east-1 (public access blocked, AES256, TLS-only policy,
+14-day abort, events on capture/ for manifest.json + session.json into `gamescope-capture-events`), all confirmed by
+`show`. Told the app team: region us-east-1 explicitly (their API is in eu-west-2), HeadBucket answers 403 by design,
+add the policy to their CDK stack (a replaced role loses it). Next: their first multipart upload under capture-test/,
+then `check-link` and `check-upload -Sha`.

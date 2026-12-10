@@ -666,3 +666,12 @@ bucket in eu-west-2, our hub in us-east-1 (account 047824596258, role `gamescope
 truth at complete; a `NoSuchUpload` restarts the file; signed links via the regional endpoint with `Content-MD5` signed
 and SDK default checksums off; tests on real S3 / MinIO. Open: the bucket's account, retention, then the Console's side
 (the queue, the copy into the hub, the edge game started from a session).
+
+capture-1b (10 Dec), the user: "The app team doesn't need to have any S3 ... They will directly upload to our S3";
+retention fine; only the mosaic + the json files are needed, never the 4K. The addendum now: OUR bucket
+`gamescope-capture-047824596258` in us-east-1 (no cross-region copy), their API server signs with a role in our account
+(`gamescope-capture-signer`, PutObject / AbortMultipartUpload / ListMultipartUploadParts / GetObject on `capture/*` +
+`capture-test/*`, assumed for 6 h, re-assumed under 2 h left so a 1-hour link never dies early), the bucket's events
+ours, retention decided (done + 60 days), section 2.6 = the upload set (mosaic, coords, proxy, calib clip, small files;
+`video_4k.mp4` never). Asked of them: their server's IAM role ARN, the OK on section 10 moving to us. Nothing created
+in AWS: the bucket, the role and the queue are the user's to make.

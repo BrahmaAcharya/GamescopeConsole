@@ -713,3 +713,6 @@ role exists. Bucket `gamescope-capture-047824596258` us-east-1 (public access bl
 `show`. Told the app team: region us-east-1 explicitly (their API is in eu-west-2), HeadBucket answers 403 by design,
 add the policy to their CDK stack (a replaced role loses it). Next: their first multipart upload under capture-test/,
 then `check-link` and `check-upload -Sha`.
+
+capture-1g (10 Dec): the app team's first signed link (a part link, capture-test/signing-check/...) PASSES check-link: regional
+address, us-east-1, no SDK checksum parameters, content-md5 signed, 1800 s. Next: a full test upload in the real layout.

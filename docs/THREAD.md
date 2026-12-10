@@ -690,3 +690,17 @@ the eu-west-2 sentence gone, 2.4 = one line (8.5 creates no match-video record a
 from 8.3 / 8.4 only (8.2 cannot see the loss; the phone's PUT gets 404 NoSuchUpload), `partsReceived` as ranges, 7.1
 also from a signed-in joined phone. Their "which files a recording needs is your call": we process a recording with
 `mosaic.mp4`, `coords.jsonl` and `proxy.mp4` (the edge game's NEEDED); the rest optional; without one of them, a USB copy.
+
+capture-1e (10 Dec): the app team's Capture v1.1 API is live on their dev server, waiting for our signer role (their
+server reads CAPTURE_S3_ROLE_ARN / CAPTURE_S3_EXTERNAL_ID, or signs with its own role when in 047824596258).
+`scripts/capture_s3.ps1` (the user runs it; profile gamescope, us-east-1): `-Action setup -ServerRoleArn <their role>`
+= the bucket `gamescope-capture-<acct>` (SSE-S3, public access blocked, owner enforced, TLS-only policy, unfinished
+multipart aborted after 14 days), the queue `gamescope-capture-events` (14-day retention, only this bucket may send) +
+S3 events on `capture/` for manifest.json / session.json (capture-test/ raises none), the role
+`gamescope-capture-signer` trusting their role with a generated external id (kept on a re-run; their role in our
+account = the policy on their own role, no signer) with PutObject / AbortMultipartUpload / ListMultipartUploadParts /
+GetObject on capture/* + capture-test/*, ListBucket on those prefixes, PutObject on processing.json denied; it prints
+the two values to send. `show`, `check-link -Url` (regional address, no SDK checksum parameters, Content-MD5 signed,
+<= 1800 s; checked offline on a good and a bad link), `check-upload -Prefix [-Sha]` (manifest vs the objects),
+`list-test`. Addendum: test 8 = 401 PASS_INVALID (the app team's choice), capture-test/ raises no events. Nothing run
+against AWS.

@@ -675,3 +675,11 @@ retention fine; only the mosaic + the json files are needed, never the 4K. The a
 ours, retention decided (done + 60 days), section 2.6 = the upload set (mosaic, coords, proxy, calib clip, small files;
 `video_4k.mp4` never). Asked of them: their server's IAM role ARN, the OK on section 10 moving to us. Nothing created
 in AWS: the bucket, the role and the queue are the user's to make.
+
+capture-1c (10 Dec), the MobileApp thread's two points, both taken: (1) ROLE CHAINING caps an AssumeRole from a role's
+credentials at 1 hour, so the 6-hour session of 3.3 would have failed and no link would ever be signed -- now one rule
+for every setup: assume for 1 h, again under 40 min left; links `min(1800, credentials left - 300)` s, `/config`
+`linkLifetimeS: 1800`; S3 checks a link's expiry when the PUT starts, so the phone asks 8.2 just in time for the parts
+it can START within the lifetime (new 6.6: 4 parts first, then by measured speed, cap 50); test 4 adds a full file at
+1 Mbit/s. (2) Field staff will not pair Drive: no Drive on field phones; they keep every recording, the 4K included,
+until `processing.json` says `done`; a failed S3 upload = the USB copy as today (7.3).

@@ -654,3 +654,15 @@ being browser tools, and said to build it. Built: GamescopeCalib's own tool runs
      `docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build`;
   2. the first auto calibration on the next game's card 4;
   3. watch the decode (opencv-headless's avcodec) and Docker's memory against the 337.7 s laptop run.
+
+## CAPTURE FROM THE PHONE STRAIGHT TO S3 (10 Dec 2026, capture-1; nothing built)
+
+The user: the phone capture app uploads its recordings straight to S3 (links signed by the app team's API), replacing
+Google Drive as the edge game's Footage + Copy. The app team's spec: `D:\Gamescope\MobileApp\CAPTURE_API.md` v1. Our
+addendum for them (draft, the user sends it): `D:\Gamescope\API\CAPTURE_API_PIPELINE_ADDENDUM.md` -- processing stays
+ours (the server writes `session.json` + `manifest.json` as the commit marker, S3 notifies an SQS queue of ours in
+eu-west-2, we write `processing.json`; no match-video record at 8.5, our delivery registers H.264 per half); the capture
+bucket in eu-west-2, our hub in us-east-1 (account 047824596258, role `gamescope-ingest` reads); S3's ListParts is the
+truth at complete; a `NoSuchUpload` restarts the file; signed links via the regional endpoint with `Content-MD5` signed
+and SDK default checksums off; tests on real S3 / MinIO. Open: the bucket's account, retention, then the Console's side
+(the queue, the copy into the hub, the edge game started from a session).

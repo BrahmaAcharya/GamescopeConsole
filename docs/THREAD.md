@@ -866,7 +866,7 @@ Next: the user decides what gets built, and in which order.
 - **Rights**: the operator policy (`services/iam_policy.py`) adds, when the environment names them, ListBucket +
   GetObject on `capture/*` and `capture-test/*`, PutObject on `*/processing.json` only, and Receive / Delete /
   ChangeMessageVisibility on the capture queue. DeleteObject is not added: the retention Delete is not built.
-- **Tests**: `tests/test_capture.py` (6, moto); the full suite 266 passed with the 4 failures that were there before
+- **Tests**: `tests/test_capture.py` (6, moto); the full suite 260 passed, 1 skipped, with the 4 failures that were there before
   (two c19 replays, one events replay, the IAM scan's `describe_availability_zones`). Checked in a seeded dev preview.
 - **Not done**: the real bucket and queue (the user puts the two names in Settings, updates the permission set from
   the policy page, then Look now), retention, everything after the copy.

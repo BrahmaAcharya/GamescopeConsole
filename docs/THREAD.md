@@ -725,3 +725,116 @@ and proxy 1280x720 HEVC, 758 frames each, decode clean, = run_summary's 758 and 
 tracks / global / global_low 378 passes, refine 300, crops 755; calib_4k 150 frames 3840x2160 = calib_4k.json. One
 nit for the app team: session.json's `updatedAt` stays at `createdAt` when the file is rewritten. Kept in S3 as the
 first fixture for the Console's S3 source (capture-test/ raises no events).
+
+## A FULL GAME FROM 2 TO 4 PHONES, UPLOADED STRAIGHT TO S3: THE AGREED DESIGN (11 Dec 2026, capture-2; nothing built)
+
+Designed with the user, one question at a time, after capture-1h. The user's reframe: a capture session is not an edge
+game (one record, one camera). It is a FULL GAME FROM 2 TO 4 PHONES, each uploading on its own. There is no detection or
+tracking on our side (the phones' boxes), but there is calibration and a join of the cameras, all in the Console.
+Accuracy follows the number of cameras; the pipeline proceeds with any of 2-4.
+
+Read on the way (not changed):
+- today's edge game = one record = one camera, both halves in one proxy, four whistles (`services/edge.py` `job_for`;
+  CV-TwoCamera `cloud/edge_worker.py` `halves_of`), the record read from the hub at `<m>/source/<dir>/<file>`;
+- the Console's background sync runs only while someone is signed in (`services/sync.tick`, `STORE.latest()`);
+- no Console code reads the capture bucket or the queue; `scripts/capture_s3.ps1` grants the Console nothing there;
+- the four-phone fusion was proved in scratch on 21-22 Oct (CV HANDOFF mosaic-6 / -7,
+  `Cobham-05-Sep\Mosaic\scripts\phone_world.py`), on the 4K rig's maps and the 4K window's frame lock. That route
+  (raw phone tracks into CV's 9d / 9g / 9h) is NOT the one chosen; see 4.
+
+### The decisions
+
+1. **A new game kind, "Full game, phones"**, beside Full game / Small clip / Edge record (Edge record stays for one
+   camera or an NVR).
+2. **Footage = a capture session; the copy is S3 to the hub, done by the Console.** Server-side copy (same account,
+   same region: no box, no Drive), into the match's `source/<camera>/<runId>/<file>`; sizes checked against
+   `manifest.json` at the copy, the SHA-256 by the box that downloads the files anyway. The hub is the long home, the
+   capture bucket a mailbox; the boxes need no rights on it.
+3. **The queue `gamescope-capture-events` is read by the Console's own sync loop, while someone is signed in.** An
+   event is only a prompt to re-read that session (`session.json` + its manifests) into the Console's list of
+   sessions; S3's `s3:TestEvent` is dropped; a listing of `capture/` at start-up and hourly is the backstop. While
+   nobody is signed in, messages wait in the queue (14 days).
+4. **Per camera: CV-TwoCamera's edge chain** (chunks, box table, colour, kit, crops, reads, the occlusion chain, the
+   link of each half: one id per player and a shirt number per camera). **Across cameras: a LIGHT JOIN** -- which ids
+   of different cameras are one body (ground distance on the calibrated maps over shared frames, mutual best, the
+   numbers as confirmation or veto; `match_join`'s logic across cameras instead of windows), positions from the camera
+   that owns that part of the pitch (CV's zones), the ball from CV's ball stage, which takes any number of cameras. Not
+   CV's full 9d / 9g / 9h on top: its laws would re-judge numbers the edge chain has settled.
+5. **The kit: automatic, the operator only for what does not match.** Each camera's colour groups from the edge
+   chain's kit step; groups of different cameras paired by the bodies two cameras see in their overlap (after
+   calibration) and by colour; the teams named from `session.json`'s home / away colours. A group that matches
+   nothing is put to the operator.
+6. **Calibration: GamescopeCalib's auto run on card 4**, from the uploaded calibration clips (5 s of 4K at the start
+   and the end of every recording), the players' feet from `coords.jsonl`, the sway from the proxy, the phone's lens
+   data and gravity. The pitch outline is taken in the Console until the phone can mark it. Whether the auto run takes
+   these inputs is GamescopeCalib's to answer (the note below).
+7. **Ready.** Normally: `expectedCameras` cameras have said `finished` in `session.json` (the event on its rewrite
+   tells us at once). A phone that never says it: every registered recording complete, at least 2 cameras, nothing
+   new for 30 minutes = "probably complete", the operator confirms. "Process now" at any time.
+8. **On ready, by itself:** the game (name = home v away, date = kick-off, the fixture, cameras named by
+   `cameraNumber`), the copy into the hub, `processing.json` = `queued`. **The operator's:** the whistles, the outline,
+   the calibration's names door, unmatched kit groups, the Process click. No GPU work starts without the operator.
+9. **A camera's recordings on one clock** (CV's restart-1 rule): placed by wall time (`clock.jsonl` NTP checks,
+   `startedAt`), a hole where the phone was stopped, no cut joins across a hole; one offset per camera (the NTP guess,
+   then 7a2 from the players); the whistles marked once on one camera's proxy, carried to the others by the lock; the
+   edge chain's chunks per recording, a camera's half linked across its recordings (the CV-TwoCamera worker's change:
+   today it takes one record per match).
+10. **`processing.json`** at the session prefix: `waiting` (seen, not ready: "Waiting for camera 3 of 4") -> `queued`
+    (game made, copied, checked) -> `running` (the step) -> **`done` = the operator ACCEPTS the result** (a button,
+    normally at Ship; `resultUrl` = the match in the app once delivered, else empty) | `failed` (the reason). The
+    phones keep the 4K until `done`: a replay from the 4K is the only rescue of a bad on-phone detection
+    (CV-TwoCamera's upside-down detector). The cost: phone storage, about 33 GB of 4K a match per phone.
+11. **A quick capture** is processed and accepted like any game; its delivery waits for `session.json` to carry a
+    `fixtureId` (the queue event on that rewrite opens Ship).
+12. **Retention: the operator deletes.** The Console lists sessions whose `done` is more than 60 days old, with their
+    sizes; the operator presses Delete. The hub keeps its copy.
+13. **The 4K for debugging = the mosaic's tiles** (native 4K where the phone tiled a body; none on empty grass or an
+    untracked player): fetched for inspect_rig / the viewer / the slice card (CV-TwoCamera's viewer `--record` cuts a
+    box's tile already).
+
+### Agreed with the MobileApp thread (its side built, PC-tested, not yet run on a phone)
+
+Our ask `docs/ask_mobileapp_capture_ready_and_calib.md`, their reply `MobileApp\CONSOLE_READY_CALIB_REPLY.md`, ours
+`docs/reply_mobileapp_ready_calib.md`, theirs `MobileApp\CONSOLE_CALIB_BUILT.md`, ours
+`docs/reply_mobileapp_calib_built.md`, their last answer pasted by the user (all four points taken):
+- **`cameraNumber` (1-4)**, a new 8.1 field carried into `session.json` (`cameraPosition` stays the kind of view);
+  **`expectedCameras`** (2-4) set on the host at match setup, carried in the Invite code, changeable later;
+  **`finished`** per camera (a new call; "Match over" / "More to record" after each STOP, sent once every recording of
+  that phone has reached 8.5; a later recording clears it). The app team's part; the user sent it, they are on it.
+- **Two calibration clips per recording, layout B**: `calib_4k.mp4/.json` (the first 5 s from 60 s on whose gravity
+  readings lie within 0.2 deg of their mean, in the first half) and `calib_4k_end.mp4/.json` (the same, counted back
+  from 60 s before STOP); none still = the stillest 5 s + `CALIB_WARN`; each json adds `gravity`, `gravity_samples`,
+  `gravity_spread_deg`, `focus_dpt`, `chosen` (still / stillest / fixed / middle), `still_limit_deg`; under 190 s one
+  pair from the middle. **The end pair is optional** in our readers (short recordings; the app team's allowlist).
+- **`meta.json` `lens`**: Camera2's intrinsics, distortion, arrays, sensor, focal lengths, zoom, focus, the
+  stabilisation modes requested and reported, `reported_changes`; OIS off where offered, EIS off; `telemetry.csv`
+  gains gravity, focus and OIS once a second. S23 (camera service, not a recording): intrinsics [2730.93, 2737.70,
+  2006.74, 1494.41, 0] on 4080 x 3060, distortion [0.0786, -0.1583, 0.0928, 0, 0], no distortion correction, a logical
+  multi-camera; at 4K if the crop is the full array, fx about 2570 px, principal point about (1889, 1047), horizontal
+  field of view about 73.5 deg (derived on both sides, not measured).
+- **MARK PITCH on the phone**: wanted, not blocking; the user decides when.
+
+### Waiting on others
+- **GamescopeCalib**: `docs/note_gamescopecalib_phone_inputs.md` (the phone inputs + nine questions: 5 s clips with
+  the phone's boxes and the proxy, clips at different match times, the lens prior, free focus, distortion correction,
+  one physical lens, one calibration per recording or per clip, a PASS on 2-3 cameras, the outline door). The user
+  passes it on.
+- **The app team**: `cameraNumber`, `expectedCameras`, the `finished` call, `calib_4k_end.*` on the allowlist.
+- **MobileApp**: the S23 test (the real `crop_region` and `reported`), then the Sony's lens values.
+
+### Open (for the build, nothing decided)
+- **AWS rights, the user's to set**: the Console's operator permission set gains `s3:ListBucket` + `s3:GetObject` on
+  the capture bucket's `capture/*`, `s3:PutObject` on `capture/*/processing.json`, `s3:DeleteObject` on `capture/*`
+  (retention), and `sqs:ReceiveMessage` / `DeleteMessage` / `ChangeMessageVisibility` on `gamescope-capture-events`;
+  the S3-to-hub copy reads the one and writes the other. `capture_s3.ps1` grants none of this yet.
+- **CV-TwoCamera's worker**: several cameras per match, several recordings per camera, a half linked across a
+  camera's recordings; whether the kit step runs per camera (5) and where the automatic group matching lives.
+- **The light join**: not designed beyond 4 (CV-TwoCamera `docs/INPUT_CONTRACT.md` section 4 left it open); how the
+  joined world reaches CV's delivery (players / events / zip) is to be worked out.
+- **A late recording** after processing started: the game shows as changed, the operator decides to run it again.
+- **Below 2 cameras on a stretch**: that camera's ids ship unjoined there.
+- **The Console's list of sessions**: its table and page are a build detail.
+- **The addendum** (`D:\Gamescope\API\CAPTURE_API_PIPELINE_ADDENDUM.md`) updated the same day: the new `session.json`
+  fields, the two new file names, decision 4 (ready), processing.json's `done`.
+
+Next: the user decides what gets built, and in which order.

@@ -11,13 +11,16 @@ https://claude.ai/artifact/MwP5cYWX6sm6sUZG416iXk
 
 ## Run it
 
-**Container (the intended way).** Docker Desktop running, then from this folder:
+**Container (the intended way).** The settings live in `.env` beside `docker-compose.yml` (copy `.env.example`,
+fill it in once; git-ignored, it holds the database password): the database string, the schema and `AWS_DIR`.
+Compose reads it on every `up`, from any folder, so nothing is set in the window. Docker Desktop running, then:
 
 ```powershell
-$env:CONSOLE_DATABASE_URL = "postgresql://<user>:<password>@<rds-host>:5432/<db>"   # or leave unset: the first screen asks
-$env:CONSOLE_DB_SCHEMA = "gamescope"                                               # optional; unset = public
-docker compose up -d --build
+docker compose -f D:\Gamescope\Console\docker-compose.yml up -d --build
 ```
+
+A value set in the window (`$env:CONSOLE_DATABASE_URL = ...`) still wins for that run. `restart` keeps the container
+as it was created: a changed `.env` needs `up -d`.
 
 **A schema of its own.** `CONSOLE_DB_SCHEMA` (or the Schema field on the first screen) puts every console table,
 Alembic's version table included, in that schema; every connection sets `search_path` to it alone, so `public` is

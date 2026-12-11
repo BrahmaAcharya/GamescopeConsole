@@ -716,3 +716,12 @@ then `check-link` and `check-upload -Sha`.
 
 capture-1g (10 Dec): the app team's first signed link (a part link, capture-test/signing-check/...) PASSES check-link: regional
 address, us-east-1, no SDK checksum parameters, content-md5 signed, 1800 s. Next: a full test upload in the real layout.
+
+capture-1h (11 Dec): THE FIRST FULL UPLOAD FROM THE APP CHECKED (the user's S23 Ultra, 27 s, quick capture, session
+91abe98d8be463f7, `capture-test/9a8db659-205c-47e4-827c-598c70b2ca8f/91abe98d8be463f7/c6dc6f0ca4ec/m_20261211_073440/`;
+copy in `D:\Gamescope\MobileRecordings\capture_upload_test\`): all 11 files + manifest.json, no 4K; every size and
+SHA-256 equal to the manifest; session.json `complete`, bytesTotal 40,924,497 = the files' sum. Content: mosaic 1536x1536
+and proxy 1280x720 HEVC, 758 frames each, decode clean, = run_summary's 758 and coords.jsonl's mosaic records f0..f757;
+tracks / global / global_low 378 passes, refine 300, crops 755; calib_4k 150 frames 3840x2160 = calib_4k.json. One
+nit for the app team: session.json's `updatedAt` stays at `createdAt` when the file is rewritten. Kept in S3 as the
+first fixture for the Console's S3 source (capture-test/ raises no events).

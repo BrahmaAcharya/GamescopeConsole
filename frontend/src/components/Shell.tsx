@@ -5,10 +5,11 @@ import { post } from "../lib/api";
 import { clearCaches } from "../lib/cache";
 import { clock } from "../lib/format";
 import { useMe } from "../lib/session";
-import { IChevDown, IEye, IFleet, IGames, IGear, IList, Mark } from "./icons";
+import { ICam, IChevDown, IEye, IFleet, IGames, IGear, IList, Mark } from "./icons";
 
 const NAV = [
   { to: "/", label: "Games", icon: IGames, end: true },
+  { to: "/phones", label: "Phones", icon: ICam },
   { to: "/fleet", label: "Fleet", icon: IFleet },
   { to: "/activity", label: "Activity", icon: IList },
 ];

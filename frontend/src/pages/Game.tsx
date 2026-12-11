@@ -23,6 +23,7 @@ import Events from "./game/Events";
 import Players from "./game/Players";
 import EdgeKit from "./game/EdgeKit";
 import EdgeProcess from "./game/EdgeProcess";
+import PhoneFootage from "./game/PhoneFootage";
 
 // Three shapes (the 5 Oct design): a GAME holds footage, calibration, kit colours and its runs; a RUN (sample, full
 // game, clip) is processed; a game made before runs existed keeps the original eight stages.
@@ -95,6 +96,23 @@ export default function GamePage() {
           <Route path="process" element={<EdgeProcess game={g} />} />
           <Route path="activity" element={<GameActivity game={g} />} />
           <Route path="*" element={<Navigate to={`/games/${g.slug}`} replace />} />
+        </Routes>
+      </Shell>
+    );
+  }
+
+  if (g.role === "phones") {        // a full game from 2 to 4 phones (capture-2): made by itself from a session
+    return (
+      <Shell title={title} crumbs={<><Link to="/">Games</Link><span>/</span><span className="mono">{g.slug}</span>
+        <span>·</span><span>full game, phones</span>{g.venue && <><span>·</span><span>{g.venue}</span></>}</>}>
+        <Journey game={g} />
+        <Tabs g={g} tabs={[["source", "Footage"], ["activity", "Activity"]]} />
+        <Routes>
+          <Route index element={<Navigate to={`/games/${g.slug}/source`} replace />} />
+          <Route path="source" element={<PhoneFootage game={g} />} />
+          <Route path="copy" element={<PhoneFootage game={g} />} />
+          <Route path="activity" element={<GameActivity game={g} />} />
+          <Route path="*" element={<Navigate to={`/games/${g.slug}/source`} replace />} />
         </Routes>
       </Shell>
     );

@@ -145,7 +145,38 @@ def overview_of(snap: snap_mod.Snapshot, game: snap_mod.Row) -> dict:
         return _run_overview(snap, game)
     if game.role == "edge":
         return _edge_overview(snap, game)
+    if game.role == "phones":
+        return _phones_overview(snap, game)
     return _legacy_overview(snap, game)
+
+
+PHONE_STAGES = [("source", "Footage"), ("copy", "Copy"), ("calibration", "Calibration"), ("marks", "Whistles"),
+                ("kit", "Kit"), ("process", "Process"), ("join", "Join")]
+
+
+def _phones_overview(snap: snap_mod.Snapshot, game) -> dict:
+    """A full game from 2 to 4 phones (capture-2, services/capture.py): the session and its copy into the hub; the
+    stages after the copy are not built yet."""
+    src = snap.source_of(game)
+    copies = [r for r in snap.runs(game) if r.kind == "capture_copy"]
+    st: dict[str, dict] = {}
+
+    def put(key, state, what):
+        st[key] = {"state": state, "what": what}
+
+    put("source", "done" if src else "now", f"the phones' uploads · {len(src.cams or {})} cameras" if src else "no session")
+    c = copies[-1] if copies else None
+    if c and c.state == "done":
+        put("copy", "done", f"{c.p_files or 0} files in the hub, sizes checked")
+    elif c and c.state == "failed":
+        put("copy", "warn", "the copy failed -- see Footage")
+    elif c and c.state == "running":
+        put("copy", "now", f"{c.p_files_done or 0} of {c.p_files or '?'} files")
+    else:
+        put("copy", "now" if c else "todo", "starting" if c else "after the session is ready")
+    for key in ("calibration", "marks", "kit", "process", "join"):
+        put(key, "todo", "not built yet")
+    return _finish(st, PHONE_STAGES)
 
 
 def _edge_overview(snap: snap_mod.Snapshot, game) -> dict:

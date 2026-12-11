@@ -121,6 +121,15 @@ def test_the_console_takes_messages_from_the_dead_letter_queue_only():
     for st in p["Statement"]:
         if takes & set(st["Action"] if isinstance(st["Action"], list) else [st["Action"]]):
             assert st["Resource"] == "arn:aws:sqs:us-east-1:123456789012:gamescope-dlq"
+    # capture-2: and from the phones' uploads queue, when the environment names one
+    p = operator_policy(env_from_worker_aws(W, capture_bucket="cap-123456789012",
+                                            capture_queue="https://sqs.us-east-1.amazonaws.com/123456789012/gamescope-capture-events"))
+    taken = sorted(st["Resource"] for st in p["Statement"]
+                   if takes & set(st["Action"] if isinstance(st["Action"], list) else [st["Action"]]))
+    assert taken == ["arn:aws:sqs:us-east-1:123456789012:gamescope-capture-events",
+                     "arn:aws:sqs:us-east-1:123456789012:gamescope-dlq"]
+    put = next(st for st in p["Statement"] if st["Sid"] == "CaptureProcessing")
+    assert all(r.endswith("/processing.json") for r in put["Resource"])          # the phones' files are read only
     assert {"autoscaling:SetInstanceProtection", "autoscaling:SuspendProcesses"} <= _actions(p)
 
 

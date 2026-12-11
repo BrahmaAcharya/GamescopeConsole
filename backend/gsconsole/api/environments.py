@@ -20,7 +20,7 @@ EDITABLE = ("name", "account_id", "region", "bucket", "store_prefix", "queue_cam
             "worker_types", "max_boxes", "swap_gb", "auth_mode", "aws_profile", "sso_start_url", "sso_region",
             "sso_account_id", "sso_role_name", "role_arn", "mfa_serial", "role_hours", "secrets_kms_key",
             "app_api_base", "app_ui_base", "app_club_id", "app_login_email", "app_login_secret", "auto_topup",
-            "pulls_root")
+            "pulls_root", "capture_bucket", "capture_queue", "capture_test")
 
 
 class EnvIn(BaseModel):
@@ -59,6 +59,9 @@ class EnvIn(BaseModel):
     app_login_secret: str | None = None
     auto_topup: bool = True
     pulls_root: str | None = None
+    capture_bucket: str | None = None          # the phones' uploads (capture-2)
+    capture_queue: str | None = None
+    capture_test: bool = False
 
 
 def _clean(d: dict) -> dict:
@@ -67,7 +70,8 @@ def _clean(d: dict) -> dict:
     u = d.get("sso_start_url")
     if isinstance(u, str):
         d["sso_start_url"] = u.strip().split("#", 1)[0].rstrip("/") or None
-    for k in ("sso_region", "sso_account_id", "sso_role_name", "role_arn", "mfa_serial", "aws_profile"):
+    for k in ("sso_region", "sso_account_id", "sso_role_name", "role_arn", "mfa_serial", "aws_profile",
+              "capture_bucket", "capture_queue"):
         if isinstance(d.get(k), str):
             d[k] = d[k].strip() or None
     return d
@@ -93,6 +97,10 @@ def _validate(d: dict):
         raise HTTPException(400, "the Identity Center region looks like eu-west-2")
     if d.get("bucket") and not re.fullmatch(r"[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]", d["bucket"]):
         raise HTTPException(400, "not a valid bucket name")
+    if d.get("capture_bucket") and not re.fullmatch(r"[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]", d["capture_bucket"]):
+        raise HTTPException(400, "not a valid bucket name for the phones' uploads")
+    if d.get("capture_queue") and not re.fullmatch(r"https://sqs\.[a-z0-9-]+\.amazonaws\.com/\d{12}/[\w-]+", d["capture_queue"]):
+        raise HTTPException(400, "the uploads' queue is its URL: https://sqs.<region>.amazonaws.com/<account>/<name>")
     if d.get("max_boxes") is not None and not 1 <= int(d["max_boxes"]) <= 500:
         raise HTTPException(400, "max boxes must be between 1 and 500")
 

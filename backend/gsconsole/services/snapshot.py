@@ -182,7 +182,9 @@ def load(s: Session, scope) -> Snapshot:
                        R.params["plan_only"].as_boolean().label("plan_only"),
                        R.progress["stage_name"].as_string().label("stage_name"),
                        R.progress["units"].as_integer().label("p_units"),          # an edge run's counts (twocam-23)
-                       R.progress["done"].as_integer().label("p_done")).where(R.game_id.in_(ids)),
+                       R.progress["done"].as_integer().label("p_done"),
+                       R.progress["files"].as_integer().label("p_files"),               # a phone copy's (capture-2)
+                       R.progress["files_done"].as_integer().label("p_files_done")).where(R.game_id.in_(ids)),
         "marks": select(M.id, M.game_id, M.mark, M.camera).where(M.superseded.is_(False), M.game_id.in_(ids)),
         "units": select(U.id, U.game_id, U.kind, U.state, U.window.label("window"), U.ended_at,
                         R.kind.label("run_kind"), R.match.label("run_match"))

@@ -838,3 +838,35 @@ Our ask `docs/ask_mobileapp_capture_ready_and_calib.md`, their reply `MobileApp\
   fields, the two new file names, decision 4 (ready), processing.json's `done`.
 
 Next: the user decides what gets built, and in which order.
+
+### capture-3 (11 Dec 2026): SESSIONS + COPY BUILT, on the user's go; not run against the real bucket
+
+- **Settings**: an environment names `capture_bucket`, `capture_queue` (the events queue's URL; blank = the hourly
+  listing only) and `capture_test` (also list `capture-test/`). Migration `0008` (the three columns + table
+  `capture_session`: one row per session prefix, its `session.json`, the manifests read so far, the state, the
+  game made from it, the last `processing.json` written).
+- **`services/capture.py`**, run by the sync loop (`sync.tick`, while someone is signed in) for every environment with
+  a capture bucket: the queue read (`s3:TestEvent` dropped, keys URL-decoded, a message deleted once its sessions are
+  read again), the whole bucket listed at start-up and every hour (also by Look now), a manifest read once. The ready
+  rule (decision 7): `expectedCameras` cameras `finished` with their manifests = READY; every registered recording
+  complete or failed, 2+ cameras with a manifest, 30 min with nothing new = PROBABLE (Confirm); Process now at any
+  time. A recording counts only with `mosaic.mp4`, `coords.jsonl` and `proxy.mp4` in its manifest.
+- **On ready, by itself**: the game (role `phones`, slug from the teams' codes + day and month, name "home v away",
+  played on = the kickoff's date, cameras `camera_0N` by `cameraNumber`, else by first recording), its source
+  (kind `capture`) with a source file per file, and a `capture_copy` run: server-side S3 copy, one file at a time,
+  into `<store prefix>/<slug>/source/<camera>/<runId>/<file>`, size checked against the manifest (the SHA-256 is
+  kept on the file row for the box), a file already there at the right size not copied again, then
+  `source/copy_manifest.json` and `processing.json` = `queued` "Uploaded and checked; waiting for analysis". A
+  failed copy says which file; Copy again on the game's Footage tab.
+- **processing.json for the phones**: `waiting` with a short detail (no minute counts, so one write per change), then
+  `queued` after the copy. `running` / `done` / `failed` come with the stages after the copy.
+- **Pages**: Phones in the rail (every session, its cameras and recordings, Confirm / Process now / Look now); a
+  phones game shows Footage (the session + the copy) and Activity; its journey shows Calibration, Whistles, Kit,
+  Process, Join as "not built yet". New game gains the card "Full game, phones", which points to Phones.
+- **Rights**: the operator policy (`services/iam_policy.py`) adds, when the environment names them, ListBucket +
+  GetObject on `capture/*` and `capture-test/*`, PutObject on `*/processing.json` only, and Receive / Delete /
+  ChangeMessageVisibility on the capture queue. DeleteObject is not added: the retention Delete is not built.
+- **Tests**: `tests/test_capture.py` (6, moto); the full suite 266 passed with the 4 failures that were there before
+  (two c19 replays, one events replay, the IAM scan's `describe_availability_zones`). Checked in a seeded dev preview.
+- **Not done**: the real bucket and queue (the user puts the two names in Settings, updates the permission set from
+  the policy page, then Look now), retention, everything after the copy.

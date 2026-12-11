@@ -95,6 +95,21 @@ def operator_policy(env) -> dict:
         {"Sid": "ClientSourceRoles", "Effect": "Allow", "Action": ["sts:AssumeRole"],
          "Resource": "arn:aws:iam::*:role/*", "Condition": {"Null": {"sts:ExternalId": "false"}}},
     ]
+    cap = getattr(env, "capture_bucket", None)                 # the phones' uploads (capture-2)
+    if cap:
+        st += [
+            {"Sid": "CaptureBucket", "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{cap}"},
+            {"Sid": "CaptureRead", "Effect": "Allow", "Action": ["s3:GetObject"],
+             "Resource": [f"arn:aws:s3:::{cap}/capture/*", f"arn:aws:s3:::{cap}/capture-test/*"]},
+            {"Sid": "CaptureProcessing", "Effect": "Allow", "Action": ["s3:PutObject"],
+             "Resource": [f"arn:aws:s3:::{cap}/capture/*/processing.json",
+                          f"arn:aws:s3:::{cap}/capture-test/*/processing.json"]},
+        ]
+        q = _queue_name(getattr(env, "capture_queue", None))
+        if q:
+            st.append({"Sid": "CaptureEvents", "Effect": "Allow",
+                       "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"],
+                       "Resource": f"arn:aws:sqs:{region}:{acct}:{q}"})
     return {"Version": "2012-10-17", "Statement": st}
 
 

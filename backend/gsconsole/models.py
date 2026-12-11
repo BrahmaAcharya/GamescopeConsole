@@ -83,6 +83,9 @@ class Environment(Base):
     app_login_secret: Mapped[str | None] = mapped_column(String(300))       # SSM name / secret ARN, never the value
     auto_topup: Mapped[bool] = mapped_column(Boolean, default=True)
     pulls_root: Mapped[str | None] = mapped_column(String(400))             # lean window pulls (review, inspect)
+    capture_bucket: Mapped[str | None] = mapped_column(String(128))         # the phones' uploads (capture-2)
+    capture_queue: Mapped[str | None] = mapped_column(String(300))          # its S3 events (session.json, manifest.json)
+    capture_test: Mapped[bool] = mapped_column(Boolean, default=False)  # list capture-test/ too
     checks: Mapped[dict | None] = mapped_column(JSONT)                      # last environment check result
     created_at: Mapped[dt.datetime] = TS(default=now)
     created_by: Mapped[str | None] = mapped_column(String(300))
@@ -417,6 +420,31 @@ class DeliveryItem(Base):
     state: Mapped[str] = mapped_column(String(16), default="pending")     # pending | confirmed | unconfirmed | failed
     receipt: Mapped[dict | None] = mapped_column(JSONT)
     at: Mapped[dt.datetime | None] = TS()
+
+
+class CaptureSession(Base):
+    """A match the phone capture app uploaded straight to S3 (capture-2): one session prefix, its session.json and the
+    manifests of its recordings as last read, where it stands, and the game made from it."""
+    __tablename__ = "capture_session"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    environment_id: Mapped[int | None] = mapped_column(ForeignKey("environment.id"))
+    prefix: Mapped[str] = mapped_column(String(300), unique=True)           # capture/<club>/<session>/
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    club_id: Mapped[str | None] = mapped_column(String(64))
+    test: Mapped[bool] = mapped_column(Boolean, default=False)              # under capture-test/
+    doc: Mapped[dict | None] = mapped_column(JSONT)                         # session.json
+    manifests: Mapped[dict | None] = mapped_column(JSONT)                   # {"<cameraId>/<runId>": manifest.json}
+    state: Mapped[str] = mapped_column(String(16), default="waiting")      # waiting | probable | ready
+    detail: Mapped[str | None] = mapped_column(String(300))
+    ready_how: Mapped[str | None] = mapped_column(String(16))              # finished | confirmed | process_now
+    seen_at: Mapped[dt.datetime] = TS(default=now)
+    changed_at: Mapped[dt.datetime | None] = TS()                           # the last time what we read changed
+    read_at: Mapped[dt.datetime | None] = TS()
+    ready_at: Mapped[dt.datetime | None] = TS()
+    ready_by: Mapped[str | None] = mapped_column(String(300))
+    game_id: Mapped[int | None] = mapped_column(ForeignKey("game.id"), index=True)
+    processing: Mapped[dict | None] = mapped_column(JSONT)                  # the processing.json last written
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 class Artifact(Base):

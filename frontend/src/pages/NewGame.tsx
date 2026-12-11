@@ -8,12 +8,13 @@ import { ErrorNote, Field } from "../components/ui";
 const KINDS = [
   { kind: "full", title: "Full game", what: "The whistles split it into halves. Starts with a 5 + 5 minute sample; the rest runs after your OK." },
   { kind: "clip", title: "Small clip", what: "A stretch of 1 to 2 minutes, no whistles. Ships to the app as one fixture, shown as a full game." },
+  { kind: "phones", title: "Full game, phones", what: "2 to 4 phones uploaded by the capture app. Not made here: the game appears by itself on the Phones page once the cameras are in." },
   { kind: "edge", title: "Edge record", what: "One camera's record from the phone or an NVR (its boxes, track ids and crops). The whistles split it into halves; each half becomes a viewer clip." },
 ];
 
 export default function NewGamePage() {
   const [params] = useSearchParams();
-  const [kind, setKind] = useState(["clip", "edge"].includes(params.get("kind") || "") ? params.get("kind") as string : "full");
+  const [kind, setKind] = useState(["clip", "edge", "phones"].includes(params.get("kind") || "") ? params.get("kind") as string : "full");
   const [f, setF] = useState({ name: "", slug: "", played_on: "", venue: "", home_team: "", away_team: "", notes: "" });
   const [slugTouched, setSlugTouched] = useState(false);
   const [err, setErr] = useState<any>(null);
@@ -51,7 +52,11 @@ export default function NewGamePage() {
           ))}
         </div>
       </section>
-      <section className="card" style={{ maxWidth: 760 }}>
+      {kind === "phones" ? <section className="card" style={{ maxWidth: 760 }}>
+        <div className="card-head"><h2>Made from the phones' uploads</h2></div>
+        <p>The capture app uploads each phone's recordings straight to S3. When every camera has said it is finished, the game is made and copied into the hub by itself; a session that only looks complete waits for your Confirm.</p>
+        <div className="row"><button className="btn" onClick={() => nav("/phones")}>Open Phones</button></div>
+      </section> : <section className="card" style={{ maxWidth: 760 }}>
         <div className="card-head"><h2>Name it</h2><span className="hint">then connect its footage</span></div>
         <div className="form">
           <Field label="Name" full><input className="input" value={f.name} onChange={set("name")} placeholder={kind === "clip" ? "Cobham v Oxshott, corner routines" : "Cobham v Oxshott, U14"} autoFocus /></Field>
@@ -69,7 +74,7 @@ export default function NewGamePage() {
         <ErrorNote error={err} />
         <div className="row"><button className="btn" disabled={busy || f.name.trim().length < 2 || !slugOk} onClick={create}>{busy ? "Creating…" : kind === "clip" ? "Create the clip game" : "Create the game"}</button>
           <span className="muted small">Next: where the footage is.</span></div>
-      </section>
+      </section>}
     </Shell>
   );
 }

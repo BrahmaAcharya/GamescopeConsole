@@ -391,3 +391,10 @@ def tick():
                 provision.watchdog(s, env, cs.aws(env.region))
             except Exception as e:     # noqa: BLE001
                 log.warning("top-up check for %s failed: %s", env.name, e)
+        from . import capture                                 # the phones' uploads (capture-2)
+        for env in s.query(models.Environment).filter(models.Environment.capture_bucket.isnot(None)).all():
+            try:
+                capture.tick(s, env, cs.aws(env.region))
+            except Exception as e:     # noqa: BLE001
+                s.rollback()
+                log.warning("the phones' uploads of %s: %s", env.name, e)

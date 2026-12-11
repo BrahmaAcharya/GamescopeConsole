@@ -13,6 +13,7 @@ import GamePage from "./pages/Game";
 import FleetPage from "./pages/Fleet";
 import ActivityPage from "./pages/Activity";
 import SettingsPage from "./pages/Settings";
+import PhonesPage from "./pages/Phones";
 
 const qc = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: (n, e: any) => ![401, 403, 404, 409, 503].includes(e?.status) && n < 2 } },
@@ -50,6 +51,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
               <Route path="/games/new" element={<NewGamePage />} />
               <Route path="/games/:slug/*" element={<GamePage />} />
               <Route path="/fleet" element={<FleetPage />} />
+              <Route path="/phones" element={<PhonesPage />} />
               <Route path="/activity" element={<ActivityPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />

@@ -8,6 +8,7 @@ export const ENV_DEFAULTS = {
   worker_role: "gamescope-worker", ingest_role: "gamescope-ingest", security_group: "gamescope-ssh", key_name: "",
   image_id: "", worker_types: ["g6.xlarge", "g5.xlarge", "g6.2xlarge", "g5.2xlarge"], max_boxes: 48, auto_topup: true,
   app_api_base: "", app_ui_base: "", app_club_id: "", app_login_email: "", pulls_root: "",
+  capture_bucket: "", capture_queue: "", capture_test: false,
 };
 
 export function parseFleetFiles(workerAws: string, image: string, cur: any) {
@@ -109,6 +110,15 @@ export function EnvForm({ value, onChange, compact }: { value: any; onChange: (v
           </div>
           <label className="check"><input type="checkbox" checked={!!v.auto_topup} onChange={set("auto_topup")} /> Top up with on-demand boxes when spot gives less than half after 10 minutes</label>
         </div>
+      </details>
+
+      <details>
+        <summary className="eyebrow" style={{ cursor: "pointer" }}>The phones' uploads (capture app)</summary>
+        <div className="form" style={{ marginTop: 12 }}>
+          <Field label="Capture bucket" help="Where the capture app uploads, e.g. gamescope-capture-(account id)"><input className="input mono" value={v.capture_bucket ?? ""} onChange={set("capture_bucket")} /></Field>
+          <Field label="Its events queue URL" help="Blank = the bucket is only listed, every hour" full><input className="input mono" value={v.capture_queue ?? ""} onChange={set("capture_queue")} /></Field>
+        </div>
+        <label className="check"><input type="checkbox" checked={!!v.capture_test} onChange={set("capture_test")} /> Also list capture-test/ (the app team's test uploads)</label>
       </details>
 
       <details>

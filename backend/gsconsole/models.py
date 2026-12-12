@@ -85,7 +85,7 @@ class Environment(Base):
     pulls_root: Mapped[str | None] = mapped_column(String(400))             # lean window pulls (review, inspect)
     capture_bucket: Mapped[str | None] = mapped_column(String(128))         # the phones' uploads (capture-2)
     capture_queue: Mapped[str | None] = mapped_column(String(300))          # its S3 events (session.json, manifest.json)
-    capture_test: Mapped[bool] = mapped_column(Boolean, default=False)  # list capture-test/ too
+    capture_test: Mapped[bool] = mapped_column(Boolean, default=False)  # unused since capture-4: capture-test/ is always read
     checks: Mapped[dict | None] = mapped_column(JSONT)                      # last environment check result
     created_at: Mapped[dt.datetime] = TS(default=now)
     created_by: Mapped[str | None] = mapped_column(String(300))
@@ -445,6 +445,8 @@ class CaptureSession(Base):
     game_id: Mapped[int | None] = mapped_column(ForeignKey("game.id"), index=True)
     processing: Mapped[dict | None] = mapped_column(JSONT)                  # the processing.json last written
     error: Mapped[str | None] = mapped_column(Text)
+    deleted_at: Mapped[dt.datetime | None] = TS()                           # off the Console's lists (capture-4)
+    deleted_by: Mapped[str | None] = mapped_column(String(300))
 
 
 class Artifact(Base):

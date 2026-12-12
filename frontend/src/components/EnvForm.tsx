@@ -118,7 +118,7 @@ export function EnvForm({ value, onChange, compact }: { value: any; onChange: (v
           <Field label="Capture bucket" help="Where the capture app uploads, e.g. gamescope-capture-(account id)"><input className="input mono" value={v.capture_bucket ?? ""} onChange={set("capture_bucket")} /></Field>
           <Field label="Its events queue URL" help="Blank = the bucket is only listed, every hour" full><input className="input mono" value={v.capture_queue ?? ""} onChange={set("capture_queue")} /></Field>
         </div>
-        <label className="check"><input type="checkbox" checked={!!v.capture_test} onChange={set("capture_test")} /> Also list capture-test/ (the app team's test uploads)</label>
+        <p className="muted small">The app team's test uploads (capture-test/) are shown on Phones too, marked as tests; they are never processed.</p>
       </details>
 
       <details>

@@ -870,3 +870,23 @@ Next: the user decides what gets built, and in which order.
   (two c19 replays, one events replay, the IAM scan's `describe_availability_zones`). Checked in a seeded dev preview.
 - **Not done**: the real bucket and queue (the user puts the two names in Settings, updates the permission set from
   the policy page, then Look now), retention, everything after the copy.
+
+### capture-4 (2026-12-12): the app team's test uploads shown, never processed; Delete from the Console
+
+The user: link checks now go to `capture-test/`; show them on Phones only to see how things are going, clearly marked
+test, nothing processed, and a Delete button. Built:
+- **capture-test/ is always read** (the Settings tick is gone; the `capture_test` column stays, unused). It has no
+  queue events, so it is listed every 5 minutes (capture/ stays hourly; Look now reads both at once).
+- **A test upload is never processed**: judged like a match (its cameras and recordings shown) but never made into a
+  game, never copied; Confirm / Process now are not offered and the API answers 409. Its processing.json stays
+  `waiting` with "Test upload: never processed; ..." (e.g. "...; every camera finished").
+- **Phones**: the match sessions first, then a section "Test uploads (capture-test/)" under a note: for testing only,
+  never processed, no game, nothing copied. Each test card carries the pill "Test only · never processed".
+- **Delete** (any session without a game, test or not -- the two link checks that went under `capture/` included):
+  the session leaves the page, the Console stops reading it and writing its processing.json, a match session will
+  not be processed; the row stays marked (`deleted_at` / `deleted_by`, migration 0009) so a listing does not bring it
+  back; the files in the capture bucket are NOT touched (no DeleteObject right asked for). "Show deleted (N)" lists
+  them with Restore. A session with its game cannot be deleted (409). Audit `capture.delete` / `capture.restore`.
+- **Tests**: `tests/test_capture.py` 8 (2 new); the full suite 262 passed, 1 skipped, with the same 4 failures as
+  before. Checked in the seeded dev preview (the test section, Delete, Show deleted, Restore).
+- **To use it**: rebuild with `scripts\console_up.ps1` (migration 0009 runs at start-up). No IAM change.

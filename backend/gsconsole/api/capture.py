@@ -1,5 +1,6 @@
 """The phones' uploads (capture-2, services/capture.py): the sessions the capture app put in S3, the operator's
-confirm / process now, a look at the bucket now, and a phones game's footage and copy."""
+confirm / process now / delete from the Console (capture-4), a look at the bucket now, and a phones game's footage and
+copy. A test upload (capture-test/) is shown, never processed."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -51,6 +52,10 @@ def ready(sid: int, body: ReadyIn, cs=Depends(require_session), s: Session = Dep
         raise HTTPException(404, "no such session")
     if row.game_id:
         raise HTTPException(409, "this session has its game already")
+    if row.test:
+        raise HTTPException(409, "a test upload (capture-test/) is only shown; it is never processed")
+    if row.deleted_at is not None:
+        raise HTTPException(409, "this session was deleted from the Console: restore it first")
     if body.how == "confirmed" and row.state != "probable":
         raise HTTPException(409, "only a session that is probably complete is confirmed; use Process now")
     env = environment_for(s, row.environment_id)
@@ -69,6 +74,34 @@ def ready(sid: int, body: ReadyIn, cs=Depends(require_session), s: Session = Dep
     s.commit()
     capture.start_copy(env.id, g.id, s3)
     return {**_views(s, [row])[0], "game": g.slug}
+
+
+@router.post("/api/capture/sessions/{sid}/delete")
+def delete(sid: int, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """Off the Console's lists; the files in the capture bucket are not touched."""
+    row = s.get(models.CaptureSession, sid)
+    if row is None:
+        raise HTTPException(404, "no such session")
+    try:
+        capture.delete(row, cs.identity.arn)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    audit(s, cs, "capture.delete", entity="capture_session", entity_id=row.id,
+          details={"session": row.session_id, "prefix": row.prefix, "test": row.test})
+    s.commit()
+    return _views(s, [row])[0]
+
+
+@router.post("/api/capture/sessions/{sid}/restore")
+def restore(sid: int, cs=Depends(require_session), s: Session = Depends(get_db)):
+    row = s.get(models.CaptureSession, sid)
+    if row is None:
+        raise HTTPException(404, "no such session")
+    capture.restore(row)
+    audit(s, cs, "capture.restore", entity="capture_session", entity_id=row.id,
+          details={"session": row.session_id, "prefix": row.prefix})
+    s.commit()
+    return _views(s, [row])[0]
 
 
 @router.post("/api/capture/look")

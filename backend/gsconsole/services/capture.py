@@ -6,7 +6,10 @@ The bucket's layout (CAPTURE_API.md 9, our addendum 2):
   <root>/<parentClubId>/<sessionId>/<cameraId>/<runId>/<file>       the phone's files
   <root>/<parentClubId>/<sessionId>/<cameraId>/<runId>/manifest.json  the commit marker, written once, last
   <root>/<parentClubId>/<sessionId>/processing.json                 ours: what the phones see through the app's 7.2
-<root> = capture (events go to the queue) | capture-test (no events; listed only when the environment says so).
+<root> = capture (events go to the queue) | capture-test (no events; listed every 5 minutes).
+capture-test/ (capture-4): the app team's test uploads, shown so the operator sees how the capture app is doing, and
+NEVER processed -- no game, no copy; processing.json says so. A session the operator deletes leaves the Console's lists
+(its row stays, marked, so a listing does not bring it back; Restore undoes it); its files in the bucket are not touched.
 
 The decisions this module carries out:
   3   the queue is read by the Console's own sync loop while someone is signed in; an event only says which session
@@ -40,9 +43,11 @@ ROOTS = ("capture", "capture-test")
 NEEDED = ("mosaic.mp4", "coords.jsonl", "proxy.mp4")       # a recording without one of them waits for a USB copy
 QUIET_S = 30 * 60                                          # nothing new for this long = probably complete
 LIST_EVERY_S = 3600                                        # the backstop listing
+TEST_LIST_EVERY_S = 300                                    # capture-test/ has no events: listed more often
+TEST_NOTE = "Test upload: never processed"
 ACTOR = "console (capture)"
 COPY_KIND = "capture_copy"
-_last_list: dict[int, float] = {}                          # environment id -> last listing (time.time())
+_last_list: dict[tuple[int, str], float] = {}              # (environment id, root) -> last listing (time.time())
 _copying: set[int] = set()                                 # game ids with a copy thread in this process
 _lock = threading.Lock()
 
@@ -176,7 +181,8 @@ def view(row: models.CaptureSession, game_slug: str | None = None) -> dict:
             "ready_how": row.ready_how, "ready_at": row.ready_at.isoformat() if row.ready_at else None,
             "ready_by": row.ready_by, "seen_at": row.seen_at.isoformat() if row.seen_at else None,
             "changed_at": row.changed_at.isoformat() if row.changed_at else None,
-            "processing": row.processing, "error": row.error, "game": game_slug}
+            "processing": row.processing, "error": row.error, "game": game_slug,
+            "deleted_at": row.deleted_at.isoformat() if row.deleted_at else None, "deleted_by": row.deleted_by}
 
 
 # ── reading S3 ──────────────────────────────────────────────────────────────────────────────────
@@ -275,8 +281,10 @@ def judge(s: Session, row: models.CaptureSession, now: dt.datetime | None = None
     if row.state == "ready":
         return
     st, detail = ready_state(row.doc, row.manifests, row.changed_at, now or models.now())
+    if row.test:                                   # nothing to confirm or process on a test upload
+        detail = detail.replace(" (Process now goes on anyway)", "").replace(": confirm to go on", "")
     row.state, row.detail = st, detail
-    if st == "ready":
+    if st == "ready" and not row.test:
         row.ready_how, row.ready_at, row.ready_by = "finished", models.now(), ACTOR
 
 
@@ -485,8 +493,34 @@ def retry_copy(s: Session, game: models.Game, actor: str) -> models.Run:
 
 # ── the loop ────────────────────────────────────────────────────────────────────────────────────
 
+def test_detail(row: models.CaptureSession) -> str:
+    """What processing.json tells the phones of a test upload."""
+    if row.state == "ready":
+        return f"{TEST_NOTE}; every camera finished"
+    if row.state == "probable":
+        return f"{TEST_NOTE}; uploads look complete"
+    d = phone_detail(row.state, row.detail or "")
+    return f"{TEST_NOTE}; {d[:1].lower()}{d[1:]}"
+
+
+def delete(row: models.CaptureSession, actor: str) -> None:
+    """Off the Console's lists (the operator): a session with its game stays."""
+    if row.game_id:
+        raise ValueError("this session has its game: it stays")
+    if row.deleted_at is None:
+        row.deleted_at, row.deleted_by = models.now(), actor
+
+
+def restore(row: models.CaptureSession) -> None:
+    row.deleted_at = row.deleted_by = None
+
+
 def mark_ready(s: Session, env: models.Environment, row: models.CaptureSession, how: str, actor: str) -> models.Game:
     """Confirm a probable session or process one now (the operator), then its game and copy."""
+    if row.test:
+        raise ValueError("a test upload (capture-test/) is never processed")
+    if row.deleted_at is not None:
+        raise ValueError("this session was deleted from the Console: restore it first")
     if row.state != "ready":
         row.state, row.ready_how, row.ready_at, row.ready_by = "ready", how, models.now(), actor
         row.detail = "confirmed by the operator" if how == "confirmed" else "processed now by the operator"
@@ -507,9 +541,9 @@ def read_queue(s: Session, env: models.Environment, sqs, s3, *, batches: int = 1
             prefixes, is_test = prefixes_of_message(m.get("Body") or "")
             test += is_test
             for p in prefixes:
-                if p.startswith("capture-test/") and not env.capture_test:
-                    continue
                 row = row_for(s, env, p)
+                if row.deleted_at is not None:
+                    continue
                 refresh(s, env, row, s3)
                 if p not in touched:
                     touched.append(p)
@@ -518,25 +552,27 @@ def read_queue(s: Session, env: models.Environment, sqs, s3, *, batches: int = 1
     return {"messages": n, "test_events": test, "sessions": touched}
 
 
-def list_all(s: Session, env: models.Environment, s3) -> list[str]:
-    """The backstop: every session prefix in the bucket gets a row, and every row not yet made into a game is read."""
-    roots = ("capture", "capture-test") if env.capture_test else ("capture",)
+def list_all(s: Session, env: models.Environment, s3, roots: tuple[str, ...] = ROOTS) -> list[str]:
+    """The backstop: every session prefix in the bucket gets a row, and every row not yet made into a game (and not
+    deleted from the Console) is read."""
     found = session_prefixes(s3, env.capture_bucket, roots)
     for p in found:
         row = row_for(s, env, p)
-        if row.game_id is None:
+        if row.game_id is None and row.deleted_at is None:
             refresh(s, env, row, s3)
     return found
 
 
 def after_read(s: Session, env: models.Environment, s3, actor: str = ACTOR) -> None:
     """The rule on every open row, the processing.json the phones read, a game for each ready session, its copy."""
-    rows = s.query(models.CaptureSession).filter_by(environment_id=env.id).all()
+    rows = s.query(models.CaptureSession).filter_by(environment_id=env.id, deleted_at=None).all()
     for row in rows:
         if row.game_id is None:
             judge(s, row)
             what = None
-            if row.state == "ready":
+            if row.test:
+                what = test_detail(row) if row.doc is not None else None
+            elif row.state == "ready":
                 try:
                     make_game(s, env, row, actor)
                     what = "Uploaded; being copied for analysis"
@@ -567,16 +603,20 @@ def pending_copies(s: Session, env: models.Environment) -> list[int]:
 
 
 def tick(s: Session, env: models.Environment, sess, *, force_list: bool = False, wait: bool = False) -> dict:
-    """One pass for an environment with a capture bucket: the queue, the hourly listing, the rule, the copies."""
+    """One pass for an environment with a capture bucket: the queue, the listings (capture/ hourly, capture-test/
+    every 5 minutes), the rule, the copies."""
     if not env.capture_bucket:
         return {}
     s3 = sess.client("s3", region_name=env.region)
     out: dict = {}
     if env.capture_queue:
         out["queue"] = read_queue(s, env, sess.client("sqs", region_name=env.region), s3)
-    if force_list or time.time() - _last_list.get(env.id, 0) >= LIST_EVERY_S:
-        out["listed"] = len(list_all(s, env, s3))
-        _last_list[env.id] = time.time()
+    roots = tuple(r for r, every in (("capture", LIST_EVERY_S), ("capture-test", TEST_LIST_EVERY_S))
+                  if force_list or time.time() - _last_list.get((env.id, r), 0) >= every)
+    if roots:
+        out["listed"] = len(list_all(s, env, s3, roots))
+        for r in roots:
+            _last_list[(env.id, r)] = time.time()
     after_read(s, env, s3)
     s.commit()
     games = pending_copies(s, env)

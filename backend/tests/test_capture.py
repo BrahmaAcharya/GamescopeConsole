@@ -106,14 +106,14 @@ def _setup_aws(with_queue=True):
     return s3, url
 
 
-def _upload(s3, cam, run, files=("mosaic.mp4", "coords.jsonl", "proxy.mp4", "meta.json"), lie=None):
+def _upload(s3, cam, run, files=("mosaic.mp4", "coords.jsonl", "proxy.mp4", "meta.json"), lie=None, pre=PRE):
     man = {"manifestVersion": 1, "cameraId": cam, "runId": run, "files": []}
     for n in files:
         body = f"{cam}/{run}/{n}".encode() * 3
-        s3.put_object(Bucket=CAP, Key=f"{PRE}{cam}/{run}/{n}", Body=body)
+        s3.put_object(Bucket=CAP, Key=f"{pre}{cam}/{run}/{n}", Body=body)
         man["files"].append({"name": n, "size": len(body) + (1 if n == lie else 0),
                              "sha256": hashlib.sha256(body).hexdigest()})
-    s3.put_object(Bucket=CAP, Key=f"{PRE}{cam}/{run}/manifest.json", Body=json.dumps(man).encode())
+    s3.put_object(Bucket=CAP, Key=f"{pre}{cam}/{run}/manifest.json", Body=json.dumps(man).encode())
 
 
 def _env(s, url):
@@ -124,11 +124,11 @@ def _env(s, url):
     return env
 
 
-def _session(s3, finished=True, numbers=True):
+def _session(s3, finished=True, numbers=True, pre=PRE):
     cams = [{"cameraId": c, "phoneName": f"phone {c}", "finished": finished,
              **({"cameraNumber": n} if numbers else {}), "recordings": [_rec(r)]}
             for c, n, r in (("c2", 2, "m_b"), ("c1", 1, "m_a"))]
-    s3.put_object(Bucket=CAP, Key=f"{PRE}session.json", Body=json.dumps(_doc(cams, 2)).encode())
+    s3.put_object(Bucket=CAP, Key=f"{pre}session.json", Body=json.dumps(_doc(cams, 2)).encode())
 
 
 @mock_aws
@@ -241,3 +241,66 @@ def test_the_operator_confirms_a_probable_session_through_the_api(signed_in):
     with db.session() as s:
         acts = [a.action for a in s.query(models.AuditLog).all()]
     assert "capture.confirmed" in acts
+
+
+@mock_aws
+def test_a_test_upload_is_shown_never_processed_and_any_session_can_be_deleted_and_restored(signed_in):
+    """capture-4: capture-test/ is read without any setting, judged and told to the phones, never made into a game;
+    Delete takes a session off the Console's lists (a listing does not bring it back, its files stay); Restore."""
+    from gsconsole import db, models
+    c = signed_in
+    tpre = "capture-test/club1/test0001/"
+    s3, url = _setup_aws(with_queue=False)
+    for pre in (PRE, tpre):
+        _upload(s3, "c1", "m_a", pre=pre)
+        _upload(s3, "c2", "m_b", pre=pre)
+    _session(s3, pre=tpre)                                       # every camera finished: ready
+    _session(s3, finished=False)                                 # the match: still waiting
+    with db.session() as s:
+        capture.tick(s, _env(s, None), boto3.Session(region_name="us-east-1"), force_list=True, wait=True)
+        test = s.query(models.CaptureSession).filter_by(prefix=tpre).one()
+        match = s.query(models.CaptureSession).filter_by(prefix=PRE).one()
+        assert test.test and test.state == "ready" and test.game_id is None and test.ready_how is None
+        assert s.query(models.Game).count() == 0 and s.query(models.Run).filter_by(kind="capture_copy").count() == 0
+        tid, mid = test.id, match.id
+    proc = json.loads(s3.get_object(Bucket=CAP, Key=f"{tpre}processing.json")["Body"].read())
+    assert (proc["state"], proc["detail"]) == ("waiting", "Test upload: never processed; every camera finished")
+    for how in ("process_now", "confirmed"):
+        r = c.post(f"/api/capture/sessions/{tid}/ready", json={"how": how})
+        assert r.status_code == 409 and "never processed" in r.text
+    # delete the test and the match from the Console
+    for sid in (tid, mid):
+        r = c.post(f"/api/capture/sessions/{sid}/delete")
+        assert r.status_code == 200 and r.json()["deleted_at"], r.text
+    assert c.post(f"/api/capture/sessions/{mid}/ready", json={"how": "process_now"}).status_code == 409
+    s3.put_object(Bucket=CAP, Key=f"{PRE}session.json", Body=json.dumps(_doc([], 2)).encode())   # it changes in S3
+    with db.session() as s:
+        capture.tick(s, _env(s, None), boto3.Session(region_name="us-east-1"), force_list=True, wait=True)
+        assert s.query(models.CaptureSession).count() == 2                  # not made again
+        match = s.get(models.CaptureSession, mid)
+        assert match.deleted_at and len(match.doc["cameras"]) == 2           # not read again
+    assert s3.get_object(Bucket=CAP, Key=f"{tpre}c1/m_a/mosaic.mp4")["Body"].read()          # the files stay
+    listed = c.get("/api/capture/sessions").json()["sessions"]
+    assert all(x["deleted_at"] for x in listed)
+    r = c.post(f"/api/capture/sessions/{mid}/restore")
+    assert r.status_code == 200 and r.json()["deleted_at"] is None
+    with db.session() as s:
+        capture.tick(s, _env(s, None), boto3.Session(region_name="us-east-1"), force_list=True, wait=True)
+        assert s.get(models.CaptureSession, mid).doc["cameras"] == []        # read again once restored
+        acts = [a.action for a in s.query(models.AuditLog).all()]
+    assert acts.count("capture.delete") == 2 and "capture.restore" in acts
+    assert c.post("/api/capture/sessions/999/delete").status_code == 404
+
+
+@mock_aws
+def test_a_session_with_its_game_cannot_be_deleted(signed_in):
+    from gsconsole import db, models
+    s3, url = _setup_aws(with_queue=False)
+    _upload(s3, "c1", "m_a")
+    _upload(s3, "c2", "m_b")
+    _session(s3)
+    with db.session() as s:
+        capture.tick(s, _env(s, None), boto3.Session(region_name="us-east-1"), force_list=True, wait=True)
+        sid = s.query(models.CaptureSession).one().id
+    r = signed_in.post(f"/api/capture/sessions/{sid}/delete")
+    assert r.status_code == 409 and "stays" in r.text

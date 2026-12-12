@@ -10,6 +10,7 @@ import { Card, Confirm, Empty, ErrorNote, Loading, Pill, useToast } from "../com
 // said `finished` becomes a game by itself; a probable one waits for Confirm; Process now goes on with what is there.
 // capture-4: the app team's test uploads (capture-test/) in a section of their own, shown only, never processed; any
 // session without a game can be deleted from the Console (its files in the bucket stay) and restored.
+// capture-5: Download = every camera's files of a session into the laptop's phones folder, with its progress here.
 
 const STATE: Record<string, string> = { waiting: "idle", probable: "warn", ready: "done" };
 const WORD: Record<string, string> = { waiting: "Waiting", probable: "Probably complete", ready: "Ready" };
@@ -39,10 +40,33 @@ export function CameraTable({ cams }: { cams: any[] }) {
   );
 }
 
+function Download({ x, busy, onStop, onAgain }: { x: any; busy: boolean; onStop: () => void; onAgain: () => void }) {
+  const d = x.download;
+  if (!d) return null;
+  const live = d.state === "running" && x.downloading;
+  const pct = d.bytes ? Math.round((100 * (d.bytes_done || 0)) / d.bytes) : 0;
+  return (
+    <div className={`note small ${d.state === "failed" ? "bad" : d.state === "done" ? "ok" : ""}`} style={{ marginTop: 10 }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <span><b>{live ? "Downloading to the laptop" : d.state === "done" ? "Downloaded" : d.state === "cancelled" ? "Download stopped"
+          : d.state === "failed" ? "Download failed" : "Download interrupted (the Console restarted)"}</b> · {d.files_done ?? 0} / {d.files} files
+          · {bytes(d.bytes_done || 0)} of {bytes(d.bytes || 0)}</span>
+        {live ? <button className="btn quiet" disabled={busy} onClick={onStop}>Stop</button>
+          : d.state !== "done" && <button className="btn quiet" disabled={busy} onClick={onAgain}>Download again</button>}
+      </div>
+      {live && <div className="bar" style={{ margin: "6px 0" }}><i className="run" style={{ width: `${pct}%` }} /></div>}
+      {live && d.current && <div className="mono muted">{d.current}</div>}
+      <div className="mono">{d.folder}</div>
+      {d.error && <div>{d.error}</div>}
+      {d.state !== "done" && !live && <div className="muted">Files already whole in the folder are not fetched again.</div>}
+    </div>
+  );
+}
+
 function Session({ x }: { x: any }) {
   const qc = useQueryClient();
   const say = useToast();
-  const [ask, setAsk] = useState<"" | "confirmed" | "process_now" | "delete">("");
+  const [ask, setAsk] = useState<"" | "confirmed" | "process_now" | "delete" | "download">("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
   async function act(path: string, body: any, said: (r: any) => string) {
@@ -55,6 +79,9 @@ function Session({ x }: { x: any }) {
     } catch (e) { setErr(e); } finally { setBusy(false); }
   }
   const go = (how: string) => act("ready", { how }, (r) => `Game ${r.game} made; copying into the hub`);
+  const fetchAll = () => act("download", {}, (r) => `Downloading ${r.download.files} files to ${r.download.folder}`);
+  const stop = () => act("download/cancel", {}, () => "Stopping the download");
+  const size = (x.cameras || []).reduce((n: number, c: any) => n + c.recordings.reduce((m: number, r: any) => m + (r.bytes || 0), 0), 0);
   const title = x.home && x.away ? `${x.home} v ${x.away}` : `Session ${x.session_id}`;
   const gone = !!x.deleted_at;
   return (
@@ -65,6 +92,7 @@ function Session({ x }: { x: any }) {
       right={gone ? <Pill state="idle">Deleted</Pill> : <Pill state={STATE[x.state] ?? "idle"}>{WORD[x.state] ?? x.state}</Pill>}>
       <p className="small">{x.detail}{x.processing?.state && <span className="muted"> · the phones read: {x.processing.state}, “{x.processing.detail}”</span>}</p>
       <CameraTable cams={x.cameras} />
+      <Download x={x} busy={busy} onStop={stop} onAgain={fetchAll} />
       {x.error && <div className="note bad small">{x.error}</div>}
       <ErrorNote error={err} />
       <div className="row" style={{ marginTop: 10 }}>
@@ -75,9 +103,17 @@ function Session({ x }: { x: any }) {
             {!x.test && <button className={`btn ${x.state === "probable" ? "quiet" : ""}`} onClick={() => setAsk("process_now")}>Process now</button>}
             <button className="btn quiet" onClick={() => setAsk("delete")}>Delete</button>
           </>}
+        {!gone && !(x.download?.state === "running" && x.downloading) &&
+          <button className="btn quiet" onClick={() => setAsk("download")}>Download</button>}
         <span className="muted small mono">{x.prefix}</span>
       </div>
-      {ask === "delete" ? <Confirm title="Delete this session from the Console" confirm="Delete" busy={busy}
+      {ask === "download" ? <Confirm title="Download every camera's files to the laptop" confirm="Download" busy={busy}
+        onClose={() => setAsk("")} onConfirm={fetchAll}>
+        <p>Every file uploaded for this session — each camera's recordings and session.json — goes into a folder of
+          D:\Gamescope\MobileRecordings, one folder per camera (camera_01, camera_02, …){size ? <>, about <b>{bytes(size)}</b></> : ""}.</p>
+        <p className="muted small">It runs on your sign-in: if the sign-in ends, Download again carries on where it stopped. Nothing in the bucket is changed.</p>
+      </Confirm>
+      : ask === "delete" ? <Confirm title="Delete this session from the Console" confirm="Delete" busy={busy}
         onClose={() => setAsk("")} onConfirm={() => act("delete", {}, () => "Session deleted from the Console")}>
         <p>The session leaves this page and the Console stops reading it{x.test ? "" : "; it will not be processed"}. Its files in the capture bucket are not touched. “Show deleted” brings it back.</p>
       </Confirm>
@@ -95,7 +131,8 @@ export default function PhonesPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
   const [showGone, setShowGone] = useState(false);
-  const q = useQuery({ queryKey: ["capture"], queryFn: () => get<any>("/api/capture/sessions"), refetchInterval: 20000 });
+  const q = useQuery({ queryKey: ["capture"], queryFn: () => get<any>("/api/capture/sessions"),
+    refetchInterval: (qq) => (qq.state.data?.sessions?.some((x: any) => x.downloading) ? 3000 : 20000) });
   async function look() {
     setBusy(true); setErr(null);
     try {

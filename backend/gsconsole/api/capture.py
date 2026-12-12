@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .. import models
 from ..deps import audit, environment_for, fail_audit, game_by_slug, get_db, require_session
-from ..services import capture
+from ..services import capture, capture_download
 
 router = APIRouter(tags=["capture"])
 
@@ -102,6 +102,38 @@ def restore(sid: int, cs=Depends(require_session), s: Session = Depends(get_db))
           details={"session": row.session_id, "prefix": row.prefix})
     s.commit()
     return _views(s, [row])[0]
+
+
+@router.post("/api/capture/sessions/{sid}/download")
+def download(sid: int, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """Every file of the session into the laptop's phones folder (a match or a test upload alike)."""
+    row = s.get(models.CaptureSession, sid)
+    if row is None:
+        raise HTTPException(404, "no such session")
+    env = environment_for(s, row.environment_id)
+    try:
+        s3 = cs.aws(env.region).client("s3", region_name=env.region)
+        d = capture_download.start(s, env, row, s3, cs.identity.arn)
+    except ValueError as e:
+        fail_audit("capture.download", cs, e, entity="capture_session", entity_id=row.id)
+        raise HTTPException(409, str(e)) from e
+    audit(s, cs, "capture.download", entity="capture_session", entity_id=row.id,
+          details={"session": row.session_id, "prefix": row.prefix, "folder": d["folder"], "files": d["files"],
+                   "bytes": d["bytes"]})
+    s.commit()
+    return _views(s, [row])[0]
+
+
+@router.post("/api/capture/sessions/{sid}/download/cancel")
+def download_cancel(sid: int, cs=Depends(require_session), s: Session = Depends(get_db)):
+    row = s.get(models.CaptureSession, sid)
+    if row is None:
+        raise HTTPException(404, "no such session")
+    if not capture_download.cancel(row.id):
+        raise HTTPException(409, "no download of this session is running")
+    audit(s, cs, "capture.download_cancel", entity="capture_session", entity_id=row.id)
+    s.commit()
+    return {"cancelling": True}
 
 
 @router.post("/api/capture/look")

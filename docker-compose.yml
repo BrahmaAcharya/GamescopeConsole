@@ -14,6 +14,8 @@
 # back out; CONSOLE_CALIB_HOST = the same folder as the laptop sees it, rig.json's paths are the laptop's), and the
 # tool's page (the names door) published on this machine only, on 8766: not the tool's own default 8765, so a
 # GamescopeCalib tool opened on the laptop never stops the Console from starting (same number inside and out).
+# The phones folder (capture-5) at /phones: Phones' Download writes a session's files there (CONSOLE_PHONES_HOST =
+# the same folder as the laptop sees it).
 services:
   console:
     build: .
@@ -30,6 +32,8 @@ services:
       CONSOLE_GSCALIB_REPO: /gscalib
       CONSOLE_CALIB_DIR: /calibration
       CONSOLE_CALIB_HOST: ${CALIB_ROOT:-D:/Gamescope/calibration}
+      CONSOLE_PHONES_DIR: /phones
+      CONSOLE_PHONES_HOST: ${PHONES_ROOT:-D:/Gamescope/MobileRecordings}
     volumes:
       - ${CV_REPO:-D:/Gamescope/CV}:/cv:ro
       - ${TWOCAM_REPO:-D:/Gamescope/CV-TwoCamera}:/twocam:ro   # an edge record's worker code + boot.sh (twocam-23)
@@ -38,6 +42,7 @@ services:
       - console-data:/data
       - ${PULLS_ROOT:-D:/Gamescope/Cobham-19-Sep/cloud}:/pulls:ro
       - ${SLICES_ROOT:-D:/Gamescope/Slices}:/slices
+      - ${PHONES_ROOT:-D:/Gamescope/MobileRecordings}:/phones     # a phones session downloaded to the laptop (capture-5)
       - ${AWS_DIR:-./.aws-console}:/home/console/.aws:ro    # unset = an empty folder, never your own ~/.aws
     restart: unless-stopped
 

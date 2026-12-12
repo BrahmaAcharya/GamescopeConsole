@@ -49,6 +49,7 @@ ACTOR = "console (capture)"
 COPY_KIND = "capture_copy"
 _last_list: dict[tuple[int, str], float] = {}              # (environment id, root) -> last listing (time.time())
 _copying: set[int] = set()                                 # game ids with a copy thread in this process
+_downloading: dict[int, threading.Event] = {}              # session id -> its download's stop (capture_download)
 _lock = threading.Lock()
 
 
@@ -182,7 +183,8 @@ def view(row: models.CaptureSession, game_slug: str | None = None) -> dict:
             "ready_by": row.ready_by, "seen_at": row.seen_at.isoformat() if row.seen_at else None,
             "changed_at": row.changed_at.isoformat() if row.changed_at else None,
             "processing": row.processing, "error": row.error, "game": game_slug,
-            "deleted_at": row.deleted_at.isoformat() if row.deleted_at else None, "deleted_by": row.deleted_by}
+            "deleted_at": row.deleted_at.isoformat() if row.deleted_at else None, "deleted_by": row.deleted_by,
+            "download": row.download, "downloading": row.id in _downloading}
 
 
 # ── reading S3 ──────────────────────────────────────────────────────────────────────────────────

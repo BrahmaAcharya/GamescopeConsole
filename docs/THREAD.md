@@ -890,3 +890,24 @@ test, nothing processed, and a Delete button. Built:
 - **Tests**: `tests/test_capture.py` 8 (2 new); the full suite 262 passed, 1 skipped, with the same 4 failures as
   before. Checked in the seeded dev preview (the test section, Delete, Show deleted, Restore).
 - **To use it**: rebuild with `scripts\console_up.ps1` (migration 0009 runs at start-up). No IAM change.
+
+### capture-5 (2026-12-12): Download a phones session to the laptop
+
+The user: "the option to download the files as well, for both (matches and test uploads); select a match and all the
+cameras' files get downloaded". Built (`services/capture_download.py`):
+- **Download** on every session card that is not deleted (a match or a test upload, with a game or without): every
+  file under the session prefix -- each camera's recordings (manifest.json included), session.json, processing.json --
+  into the laptop's phones folder `D:\Gamescope\MobileRecordings` (new mount `/phones`, `PHONES_ROOT` overrides), one
+  folder per session: `<Home>_v_<Away>_<DD_Mon>_<session>` (a test upload's starts `TEST_`), inside it the bucket's
+  layout with each camera id replaced by its camera name (`camera_01/<runId>/<file>`) and `download.json` (each key,
+  where it went, its size). The confirm says roughly how much (the recordings' sizes in session.json).
+- Before it starts: the session listed (the exact total), the disk checked (refused in words when the files to fetch
+  do not fit). A file is written as `.part` and renamed once its size matches the bucket's; a file already whole in
+  the folder is not fetched again, so Download again after a Stop, a failure, an expired sign-in or a Console restart
+  carries on. Progress on the card (files, bytes, a bar, the file being fetched; the page reads every 3 s while one
+  runs), Stop, Download again. It runs in a thread on the operator's sign-in. Nothing in the bucket is changed; no IAM
+  change (GetObject on capture/* and capture-test/* was already there).
+- Audit `capture.download` (folder, files, bytes) / `capture.download_cancel`; migration 0010 (`capture_session.download`).
+- **Tests**: `tests/test_capture.py` 9 (1 new: the folder layout, sizes, the second run fetching only the file that
+  changed, a stop, the API). Checked in the seeded dev preview (running, failed, interrupted, the confirm).
+- **To use it**: `scripts\console_up.ps1` (the new mount needs the container made again, which `up -d` does).

@@ -447,6 +447,7 @@ class CaptureSession(Base):
     error: Mapped[str | None] = mapped_column(Text)
     deleted_at: Mapped[dt.datetime | None] = TS()                           # off the Console's lists (capture-4)
     deleted_by: Mapped[str | None] = mapped_column(String(300))
+    download: Mapped[dict | None] = mapped_column(JSONT)                    # the last download to the laptop (capture-5)
 
 
 class Artifact(Base):

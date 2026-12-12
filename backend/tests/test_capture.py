@@ -304,3 +304,61 @@ def test_a_session_with_its_game_cannot_be_deleted(signed_in):
         sid = s.query(models.CaptureSession).one().id
     r = signed_in.post(f"/api/capture/sessions/{sid}/delete")
     assert r.status_code == 409 and "stays" in r.text
+
+
+@mock_aws
+def test_download_puts_every_camera_of_a_session_in_the_phones_folder(signed_in, tmp_path, monkeypatch):
+    """capture-5: every file of a session (a test upload here) into <phones>/<folder>/camera_0N/<run>/<file>, sizes
+    checked; a second download fetches nothing already whole; a stopped one says cancelled; the API answers."""
+    import threading
+    from gsconsole import db, models
+    from gsconsole.services import capture_download
+    monkeypatch.setenv("CONSOLE_PHONES_DIR", str(tmp_path))
+    monkeypatch.setenv("CONSOLE_PHONES_HOST", "D:/Gamescope/MobileRecordings")
+    tpre = "capture-test/club1/test0001/"
+    s3, url = _setup_aws(with_queue=False)
+    _upload(s3, "c1", "m_a", pre=tpre)
+    _upload(s3, "c2", "m_b", pre=tpre)
+    _session(s3, pre=tpre)
+    sess = boto3.Session(region_name="us-east-1")
+    with db.session() as s:
+        env = _env(s, None)
+        capture.tick(s, env, sess, force_list=True)
+        row = s.query(models.CaptureSession).one()
+        d = capture_download.start(s, env, row, boto3.client("s3", region_name="us-east-1"), "tester", wait=True)
+        name = capture_download.folder_name(row)
+        sid = row.id
+    assert name == "TEST_Riverside_v_Northfield_13_Dec_test0001"
+    assert d["folder"] == f"D:/Gamescope/MobileRecordings/{name}" and d["files"] == 12   # 2 x (4 + manifest) + session.json + processing.json
+    folder = tmp_path / name
+    assert (folder / "camera_01" / "m_a" / "mosaic.mp4").read_bytes() == b"c1/m_a/mosaic.mp4" * 3   # c1 = number 1
+    assert (folder / "camera_02" / "m_b" / "manifest.json").exists() and (folder / "session.json").exists()
+    assert not list(folder.rglob("*.part")) and json.loads((folder / "download.json").read_text())["files"]
+    with db.session() as s:
+        row = s.get(models.CaptureSession, sid)
+        assert row.download["state"] == "done" and row.download["files_done"] == 12 and row.download["by"] == "tester"
+    # again: nothing whole is fetched again (a file changed on disk to the wrong size is)
+    (folder / "camera_02" / "m_b" / "proxy.mp4").write_bytes(b"x")
+    calls = []
+    real = boto3.client("s3", region_name="us-east-1")
+    class Spy:
+        def __getattr__(self, k):
+            return getattr(real, k)
+        def download_file(self, b, k, p, Callback=None):
+            calls.append(k)
+            return real.download_file(b, k, p, Callback=Callback)
+    with db.session() as s:
+        row = s.get(models.CaptureSession, sid)
+        capture_download.start(s, _env(s, None), row, Spy(), "tester", wait=True)
+    assert calls == [f"{tpre}c2/m_b/proxy.mp4"]
+    # stopped before it starts: cancelled, no error
+    stop = threading.Event()
+    stop.set()
+    files = [{"key": f"{tpre}session.json", "path": "x/session.json", "size": 1}]
+    assert capture_download.run(sid, CAP, tmp_path / "other", files, real, stop) == "cancelled"
+    with db.session() as s:
+        assert s.get(models.CaptureSession, sid).download["state"] == "cancelled"
+    # the API: no download running to stop; the list carries the download
+    assert signed_in.post(f"/api/capture/sessions/{sid}/download/cancel").status_code == 409
+    one = signed_in.get("/api/capture/sessions").json()["sessions"][0]
+    assert one["download"]["state"] == "cancelled" and one["downloading"] is False

@@ -947,6 +947,16 @@ label. Fixed there (1d5cd3b): the clock from the frames, a 60-frame trial cut be
 the clip (new step `ls`, named here in ecaa6aa). Not yet run on a box. To go on: no old box up, then "Add boxes". Run
 edge on camera_01 / camera_03 only once camera_02's clips are in.
 
+### camera_04 of the 12 Dec match is 1080p (2026-12-13, looked at; nothing built)
+
+`D:\\Gamescope\\Cobham_12_Dec\\20261212_135354.mp4` (11.4 GB, the phone's own camera app): 1920x1080, HEVC 10-bit HDR (HLG), 30 fps,
+12.2 Mbit/s, 2:01:58 with sound. The halfway line looking towards the trees, opposite camera_02; by its file name it starts
+about 54 s before camera_02 (three moments looked at agree; a measured offset is owed). Wider than camera_02 as well: the
+median player is 58 px tall (234 boxes, 20 frames, YOLOv8x) against about 126 px in camera_02's 4K. Shirt numbers read
+by eye from about 70 px up, not at 50-60. Good for positions, the second view and near players' numbers; not for far numbers.
+MobileApp's `replay_v2.py` takes 3840x2160 only: this one must be enlarged and turned from HDR to normal colour first. To be
+done after the three app cameras. The user: the rule against numbers on one or two weak reads waits.
+
 ### The MobileApp team's answers on the 12 Dec recordings (2026-12-13, for the join)
 
 - **Clocks**: no time check succeeded on any phone (our reading too). Each phone's wall clock kept to its own boot clock

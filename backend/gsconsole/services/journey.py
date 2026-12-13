@@ -75,7 +75,7 @@ def _source_state(src, imported, copied: bool = False) -> tuple[str, str]:
     never tested by the console, which never reads that secret, so before this the first game connected that way
     (cob, 24 Oct) could never open its Runs tab."""
     if src and (src.tested_at or imported or copied):
-        what = ("Google Drive" if src.kind == "drive" else "S3") + (f" · {len(src.cams or {})} cameras" if src.cams else "")
+        what = {"drive": "Google Drive", "capture": "the phone's upload"}.get(src.kind, "S3") + (f" · {len(src.cams)} camera{'s' if len(src.cams) != 1 else ''}" if src.cams else "")
         return "done", what + (" · proved by the copy" if copied and not (src.tested_at or imported) else "")
     if src:
         return "now", "connected, not tested yet"
@@ -185,7 +185,8 @@ def _edge_overview(snap: snap_mod.Snapshot, game) -> dict:
     from .edge import STAGES
     src = snap.source_of(game)
     rs = snap.runs(game)
-    copies = [r for r in rs if r.kind == "ingest" and (r.params or {}).get("mode") == "copy"]
+    copies = [r for r in rs if r.kind == "capture_copy"                          # the phones' upload (capture-6)
+              or (r.kind == "ingest" and (r.params or {}).get("mode") == "copy")]
     preps = [r for r in rs if r.kind == "edge_prep"]
     procs = [r for r in rs if r.kind == "edge_proc"]
     whistles = {m.mark for m in snap.marks(game) if m.mark in MARKS}
@@ -200,11 +201,12 @@ def _edge_overview(snap: snap_mod.Snapshot, game) -> dict:
     if copied:
         put("copy", "done", "the record is in S3")
     elif copies and copies[-1].state == "running":
-        put("copy", "now", (copies[-1].progress or {}).get("stage_name") or "copying")
+        put("copy", "now", (copies[-1].progress or {}).get("stage_name")
+            or (f"{copies[-1].p_files_done or 0} of {copies[-1].p_files} files" if copies[-1].p_files else "copying"))
     elif copies and copies[-1].state == "failed":
-        put("copy", "warn", "the copy failed -- see the log")
+        put("copy", "warn", "the copy failed -- see the Copy tab")
     else:
-        put("copy", "todo", "copy the record to S3")
+        put("copy", "now" if copies else "todo", "starting" if copies else "copy the record to S3")
     put("marks", "done" if len(whistles) == 4 else ("now" if copied else "todo"),
         "the four whistles" if len(whistles) == 4 else f"{len(whistles)} of 4 whistles")
     p = preps[-1] if preps else None

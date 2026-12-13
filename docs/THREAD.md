@@ -911,3 +911,30 @@ cameras' files get downloaded". Built (`services/capture_download.py`):
 - **Tests**: `tests/test_capture.py` 9 (1 new: the folder layout, sizes, the second run fetching only the file that
   changed, a stop, the API). Checked in the seeded dev preview (running, failed, interrupted, the confirm).
 - **To use it**: `scripts\console_up.ps1` (the new mount needs the container made again, which `up -d` does).
+
+### capture-6 (2026-12-13): Run edge on ONE recording of a session
+
+The first real match through the capture app (Cobham FC v Westlands, 12 Dec, uploaded under capture-test/): three cameras
+whole, the fourth filmed with the phone's own camera app, to be made into a record later. The user: process the three one
+by one (the edge stage) and look, the results kept for the join. Built on their yes:
+- **Run edge** on every complete recording in the Phones page's camera table, a match's or a test upload's. It makes an
+  ordinary EDGE GAME of that one recording (`capture.make_edge_game`: role / kind `edge`, named "<Home> v <Away> ·
+  camera_02", short id `<session id>c<camera>`, 12 characters at most) and copies its record from the capture bucket
+  into `source/<camera>/<file>`: the mosaic, coords.jsonl, proxy.mp4, meta.json, run_summary.json (the other files stay
+  in the bucket), with the phones' own copy (`capture_copy`: server-side, sizes checked against the manifest, Copy again).
+  Then the edge stage's own steps, unchanged: whistles, Kit, Process, Clips. No box starts by itself.
+- **The exception to "a test upload is never processed"**: the operator's click, one camera, audited (`capture.edge`,
+  with `test: true`). The session is not made ready, gets no phones game, its processing.json does not change; the API
+  still refuses Process now on it. The pill now says "Test only · not processed".
+- One live edge game per recording (409 names it; the table links to it); archive it to run the recording again (a new
+  short id, `...c2b`). Refused in words: a recording not complete, no such recording, a deleted session.
+- The page's sessions and their edge games come from one statement. Footage and Copy of such a game = `PhoneFootage`
+  (its one camera). The journey and `edge._copied` take a done `capture_copy` as the copy.
+- A recording must hold the whole match: the edge job asks for all four whistles on one proxy. A camera stopped at
+  half-time (two recordings) is not handled yet.
+- **Checked**: `tests/test_capture.py` 10 (1 new, the API end to end on moto), the full suite 264 passed, 1 skipped, the same 4
+  failures as before; the seeded dev preview (the table, the
+  confirm, the game's Copy and Whistles tabs); and CV-TwoCamera's own first steps on a 900-frame cut of the 12 Dec
+  camera_02 record (cut, e1 box table, e2 shirt colour: 25,382 boxes, 25,255 coloured), so the newer phone build reads.
+  NOT run: the copy on the real buckets (no phones copy has run there yet), a box on this record.
+- **To use it**: `scripts\console_up.ps1`. No migration, no new IAM right expected (GetObject on capture-test/* is there).

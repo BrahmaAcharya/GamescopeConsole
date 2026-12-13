@@ -80,6 +80,7 @@ export default function GamePage() {
   const title = <><b>{g.name}</b>{g.played_on ? ` · ${dateLong(g.played_on)}` : ""}</>;
 
   if (g.role === "edge") {          // an edge record (CV-TwoCamera): one camera's phone / NVR record
+    const phone = g.source?.kind === "capture";       // one recording of a phones session (capture-6)
     const tabs = [["source", "Footage"], ["copy", "Copy"], ["marks", "Whistles"], ["kit", "Kit"], ["process", "Process"], ["activity", "Activity"]];
     const route: Record<string, string> = { source: "source", copy: "copy", marks: "marks", kit: "kit", process: "process", clips: "process" };
     return (
@@ -89,8 +90,8 @@ export default function GamePage() {
         <Tabs g={g} tabs={tabs} />
         <Routes>
           <Route index element={<Navigate to={`/games/${g.slug}/${route[g.overview.current] || "source"}`} replace />} />
-          <Route path="source" element={<Source game={g} />} />
-          <Route path="copy" element={<Copy game={g} />} />
+          <Route path="source" element={phone ? <PhoneFootage game={g} /> : <Source game={g} />} />
+          <Route path="copy" element={phone ? <PhoneFootage game={g} /> : <Copy game={g} />} />
           <Route path="marks" element={<Marks game={g} />} />
           <Route path="kit" element={<EdgeKit game={g} />} />
           <Route path="process" element={<EdgeProcess game={g} />} />

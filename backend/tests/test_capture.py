@@ -362,3 +362,71 @@ def test_download_puts_every_camera_of_a_session_in_the_phones_folder(signed_in,
     assert signed_in.post(f"/api/capture/sessions/{sid}/download/cancel").status_code == 409
     one = signed_in.get("/api/capture/sessions").json()["sessions"][0]
     assert one["download"]["state"] == "cancelled" and one["downloading"] is False
+
+
+@mock_aws
+def test_the_edge_stage_on_one_recording_of_a_test_upload(signed_in):
+    """capture-6: Run edge on one recording makes an edge game of that camera -- its record copied into
+    source/<camera>/<file>, the copy stage done, the record's keys as the edge box reads them; the test upload itself
+    stays unprocessed; one live edge game per recording; every refusal in words."""
+    from gsconsole import db, models
+    from gsconsole.services import edge, journey
+    c = signed_in
+    tpre = "capture-test/club1/test0001/"
+    s3, url = _setup_aws(with_queue=False)
+    _upload(s3, "c1", "m_a", pre=tpre, files=("mosaic.mp4", "coords.jsonl", "proxy.mp4", "calib_4k.mp4", "meta.json",
+                                              "run_summary.json", "telemetry.csv"))
+    _upload(s3, "c2", "m_b", pre=tpre, files=("mosaic.mp4", "proxy.mp4"))               # no coords.jsonl
+    _session(s3, pre=tpre)
+    with db.session() as s:
+        capture.tick(s, _env(s, None), boto3.Session(region_name="us-east-1"), force_list=True, wait=True)
+        sid = s.query(models.CaptureSession).one().id
+    before = s3.get_object(Bucket=CAP, Key=f"{tpre}processing.json")["Body"].read()
+    post = lambda cam, run: c.post(f"/api/capture/sessions/{sid}/edge", json={"camera_id": cam, "run": run})   # noqa: E731
+    r = post("c2", "m_b")
+    assert r.status_code == 409 and "lacks coords.jsonl" in r.text
+    assert post("c1", "nope").status_code == 409 and c.post("/api/capture/sessions/999/edge",
+                                                            json={"camera_id": "c1", "run": "m_a"}).status_code == 404
+    r = post("c1", "m_a")
+    assert r.status_code == 200, r.text
+    slug = r.json()["edge_game"]
+    assert slug == "rivnor1312c1" and len(slug) <= 12
+    for _ in range(100):
+        if not capture._copying:
+            break
+        time.sleep(0.05)
+    r = post("c1", "m_a")
+    assert r.status_code == 409 and slug in r.text                                     # one live edge game
+    with db.session() as s:
+        g = s.query(models.Game).one()                                                 # no phones game was made
+        assert (g.role, g.kind, g.slug, g.name, g.cameras) == \
+            ("edge", "edge", slug, "Riverside v Northfield · camera_01", ["camera_01"])
+        run = s.query(models.Run).one()
+        assert (run.kind, run.state, run.progress["files_done"]) == ("capture_copy", "done", 5), run.error
+        src = s.query(models.Source).one()
+        assert edge.record_keys(src) == {"mosaic": "source/camera_01/mosaic.mp4",
+                                         "coords": "source/camera_01/coords.jsonl", "proxy": "source/camera_01/proxy.mp4"}
+        st = {x["key"]: x for x in journey.overview(s, g)["stages"]}
+        assert st["source"]["state"] == st["copy"]["state"] == "done" and st["marks"]["state"] == "now"
+        assert "the phone's upload" in st["source"]["what"]
+        row = s.query(models.CaptureSession).one()
+        assert row.game_id is None and row.test
+        assert "capture.edge" in [a.action for a in s.query(models.AuditLog).all()]
+    for k in edge.record_keys(src).values():
+        assert s3.get_object(Bucket=HUB, Key=f"matches/{slug}/{k}")["Body"].read() == \
+            f"c1/m_a/{k.rsplit('/', 1)[1]}".encode() * 3
+    assert s3.get_object(Bucket=CAP, Key=f"{tpre}processing.json")["Body"].read() == before     # the phones told nothing
+    # the page: the recording names its edge game, the other camera none; the edge page knows the copy is in
+    one = c.get("/api/capture/sessions").json()["sessions"]
+    assert len(one) == 1 and [r["edge_game"] for x in one[0]["cameras"] for r in x["recordings"]] == [slug, None]
+    assert c.get(f"/api/games/{slug}/edge").json()["copied"] is True
+    g = c.get(f"/api/games/{slug}/capture").json()
+    assert g["session"]["test"] and g["session"]["game"] is None and len(g["files"]) == 5 and g["copy"]["state"] == "done"
+    # archived: the recording can go through the edge stage again, under a new short id
+    assert c.patch(f"/api/games/{slug}", json={"archived": True}).status_code == 200
+    r = post("c1", "m_a")
+    assert r.status_code == 200 and r.json()["edge_game"] == "rivnor131c1b", r.text
+    for _ in range(100):
+        if not capture._copying:
+            break
+        time.sleep(0.05)

@@ -29,7 +29,8 @@ def _runs(s: Session, g, kind: str) -> list[models.Run]:
 
 
 def _copied(s: Session, g) -> bool:
-    return any((r.params or {}).get("mode") == "copy" and r.state == "done" for r in _runs(s, g, "ingest"))
+    return any((r.params or {}).get("mode") == "copy" and r.state == "done" for r in _runs(s, g, "ingest")) or \
+        any(r.state == "done" for r in _runs(s, g, "capture_copy"))            # the phones' upload (capture-6)
 
 
 def _run_view(r: models.Run | None) -> dict | None:

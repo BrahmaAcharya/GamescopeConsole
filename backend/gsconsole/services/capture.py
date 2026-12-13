@@ -7,6 +7,9 @@ The bucket's layout (CAPTURE_API.md 9, our addendum 2):
   <root>/<parentClubId>/<sessionId>/<cameraId>/<runId>/manifest.json  the commit marker, written once, last
   <root>/<parentClubId>/<sessionId>/processing.json                 ours: what the phones see through the app's 7.2
 <root> = capture (events go to the queue) | capture-test (no events; listed every 5 minutes).
+EDGE FROM A SESSION (capture-6): the operator can run the edge stage on ONE recording of a session, a test upload
+included -- an ordinary edge game (services/edge.py) whose record is copied from the capture bucket (make_edge_game).
+The session itself is untouched: it is not made ready, its own game and processing.json do not change.
 capture-test/ (capture-4): the app team's test uploads, shown so the operator sees how the capture app is doing, and
 NEVER processed -- no game, no copy; processing.json says so. A session the operator deletes leaves the Console's lists
 (its row stays, marked, so a listing does not bring it back; Restore undoes it); its files in the bucket are not touched.
@@ -171,14 +174,18 @@ def processing_doc(state: str, detail: str, result_url: str | None = None) -> di
             "updatedAt": models.now().strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
-def view(row: models.CaptureSession, game_slug: str | None = None) -> dict:
-    """What the Sessions page shows of one session."""
+def view(row: models.CaptureSession, game_slug: str | None = None, edge_games: dict | None = None) -> dict:
+    """What the Sessions page shows of one session; `edge_games` = {"<cameraId>/<runId>": the edge game's slug}."""
     doc = row.doc or {}
+    cams = cameras_of(row.doc, row.manifests)
+    for c in cams:
+        for r in c["recordings"]:
+            r["edge_game"] = (edge_games or {}).get(f"{c['camera_id']}/{r['run']}")
     team = lambda t: (t or {}).get("name") if isinstance(t, dict) else None         # noqa: E731
     return {"id": row.id, "prefix": row.prefix, "session_id": row.session_id, "club_id": row.club_id, "test": row.test,
             "home": team(doc.get("home")), "away": team(doc.get("away")), "kickoff": doc.get("kickoff"),
             "fixture_id": doc.get("fixtureId"), "source": doc.get("source"), "expected": doc.get("expectedCameras"),
-            "cameras": cameras_of(row.doc, row.manifests), "state": row.state, "detail": row.detail,
+            "cameras": cams, "state": row.state, "detail": row.detail,
             "ready_how": row.ready_how, "ready_at": row.ready_at.isoformat() if row.ready_at else None,
             "ready_by": row.ready_by, "seen_at": row.seen_at.isoformat() if row.seen_at else None,
             "changed_at": row.changed_at.isoformat() if row.changed_at else None,
@@ -380,6 +387,91 @@ def make_game(s: Session, env: models.Environment, row: models.CaptureSession, a
     s.add(models.Run(game_id=g.id, kind=COPY_KIND, match=slug, label="Copy from the phones' uploads", state="planned",
                      created_by=actor, params={"session": row.id, "prefix": row.prefix}))
     row.game_id = g.id
+    s.flush()
+    return g
+
+
+# ── the edge stage on one recording (capture-6) ────────────────────────────────────────────────
+
+def _edge_slug(s: Session, doc: dict, number: str) -> str:
+    """<the session's short id>c<camera>, at most 12 characters (it names S3 keys)"""
+    import re
+    words = [re.sub(r"[^a-z0-9]", "", str((doc.get(k) or {}).get("code") or (doc.get(k) or {}).get("name") or "").lower())[:3]
+             for k in ("home", "away")]
+    base = "".join(words) or "phone"
+    base = base if base[0].isalpha() else "p" + base
+    k = str(doc.get("kickoff") or "")
+    base = (base + (k[8:10] + k[5:7] if len(k) >= 10 else ""))[:10]
+    tail = f"c{int(number)}"
+    cand, i = f"{base[:12 - len(tail)]}{tail}", 0
+    while s.query(models.Game.id).filter_by(slug=cand).first():
+        i += 1
+        t = f"{tail}{chr(97 + i)}" if i < 26 else f"{tail}x{i}"                 # c2b, c2c ...
+        cand = f"{base[:12 - len(t)]}{t}"
+    return cand
+
+
+def edge_games(s: Session, row: models.CaptureSession) -> dict:
+    """{"<cameraId>/<runId>": slug} of the session's edge games that are not archived"""
+    q = (s.query(models.Source.s3_prefix, models.Game.slug).join(models.Game, models.Game.id == models.Source.game_id)
+         .filter(models.Source.kind == "capture", models.Source.active.is_(True), models.Game.role == "edge",
+                 models.Game.archived.is_(False)).order_by(models.Game.id))
+    return {p[len(row.prefix):].strip("/"): slug for p, slug in q if p and p.startswith(row.prefix)}
+
+
+def make_edge_game(s: Session, env: models.Environment, row: models.CaptureSession, camera_id: str, run: str,
+                   actor: str) -> models.Game:
+    """An edge game (role "edge") of ONE recording of a session, a match or a test upload: its record -- the mosaic,
+    coords.jsonl, proxy.mp4, + meta.json / run_summary.json -- copied into source/<camera>/<file>, then the edge
+    stage's own steps (whistles, kit, process). One live edge game per recording."""
+    from . import edge
+    if row.deleted_at is not None:
+        raise ValueError("this session was deleted from the Console: restore it first")
+    cam = next((c for c in cameras_of(row.doc, row.manifests) if c["camera_id"] == camera_id), None)
+    rec = next((r for r in (cam or {}).get("recordings", []) if r["run"] == run), None)
+    if rec is None:
+        raise ValueError("no such recording in this session")
+    if not rec["usable"]:
+        raise ValueError("this recording is not complete yet: " +
+                         ("it lacks " + ", ".join(rec["missing"]) if rec["manifest"] else "its manifest is not in"))
+    have = edge_games(s, row).get(f"{camera_id}/{run}")
+    if have:
+        raise ValueError(f"this recording has its edge game already: {have}")
+    by = {f["name"]: f for f in rec["files"]}
+    mosaic, miss = edge.record_of(list(by))
+    if miss:
+        raise ValueError("the recording lacks " + ", ".join(miss))
+    files = [by[n] for n in (mosaic, *edge.NEEDED, *edge.OPTIONAL) if n in by]
+    doc, name = row.doc or {}, cam["camera"]
+    home, away = ((doc.get(k) or {}).get("name") for k in ("home", "away"))
+    kick = str(doc.get("kickoff") or "")
+    try:
+        played = dt.date.fromisoformat(kick[:10]) if len(kick) >= 10 else None
+    except ValueError:
+        played = None
+    slug = _edge_slug(s, doc, name.split("_")[-1])
+    prefix = f"{row.prefix}{camera_id}/{run}/"
+    title = f"{home} v {away}" if home and away else f"Phones {row.session_id}"
+    g = models.Game(environment_id=env.id, slug=slug, name=f"{title[:140]} · {name}", played_on=played, home_team=home,
+                    away_team=away, stage="marks", role="edge", kind="edge", cameras=[name], reference_camera=name,
+                    notes=f"edge record of capture session {row.session_id}, {name} ({prefix})", created_by=actor)
+    s.add(g)
+    s.flush()
+    src = models.Source(game_id=g.id, kind="capture", auth="same_account", s3_bucket=env.capture_bucket, s3_prefix=prefix,
+                        s3_region=env.region, identity="the console's own account",
+                        cams={name: {"dir": name, "camera_id": camera_id, "phone": cam["phone"], "recordings": [run],
+                                     "chapters": [f["name"] for f in files]}},
+                        destination_bucket=env.bucket, destination_prefix=hub_key(env, slug, "source"),
+                        copy_originals=True, tested_at=models.now(),
+                        test_result={"cameras": 1, "session": row.session_id}, created_by=actor)
+    s.add(src)
+    s.flush()
+    for i, f in enumerate(files):
+        s.add(models.SourceFile(source_id=src.id, camera=name, chapter_index=i, name=f["name"],
+                                remote_id=f"{prefix}{f['name']}", size_bytes=f["size"],
+                                copy_checksum=f"sha256:{f['sha256']}" if f.get("sha256") else None))
+    s.add(models.Run(game_id=g.id, kind=COPY_KIND, match=slug, label="Copy from the phone's upload", state="planned",
+                     created_by=actor, params={"session": row.id, "prefix": prefix}))
     s.flush()
     return g
 

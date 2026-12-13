@@ -938,3 +938,16 @@ by one (the edge stage) and look, the results kept for the join. Built on their 
   camera_02 record (cut, e1 box table, e2 shirt colour: 25,382 boxes, 25,255 coloured), so the newer phone build reads.
   NOT run: the copy on the real buckets (no phones copy has run there yet), a box on this record.
 - **To use it**: `scripts\console_up.ps1`. No migration, no new IAM right expected (GetObject on capture-test/* is there).
+
+### The MobileApp team's answers on the 12 Dec recordings (2026-12-13, for the join)
+
+- **Clocks**: no time check succeeded on any phone (our reading too). Each phone's wall clock kept to its own boot clock
+  within 0.6 ms over the match (checked here on the three clock.jsonl). That compares two clocks driven by ONE crystal:
+  it rules out a jump, not a rate difference BETWEEN phones (10 ppm = 72 ms = 2 frames over two hours). So "one offset
+  per phone" is a guess to test: measure the offset between cameras near the start AND near the end.
+- **From app 2026.12.13** the cameras sync to the controller: use `cam_to_utc_ms` of the LAST line of clock.jsonl;
+  `time_source` says where it came from, "phone" = not synced. Recordings before it that did reach a time server can hold
+  a reading about 1.5 s off: ignore outliers.
+- **camera_03 stays 3** (the session is right, its match.json says 4): the corner looking towards the trees, camera_04's
+  place on 19 Sep. The fourth recording will be **camera_04**, probably the halfway line looking towards the trees (to be
+  confirmed).

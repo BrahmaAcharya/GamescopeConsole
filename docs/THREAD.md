@@ -939,6 +939,14 @@ by one (the edge stage) and look, the results kept for the join. Built on their 
   NOT run: the copy on the real buckets (no phones copy has run there yet), a box on this record.
 - **To use it**: `scripts\console_up.ps1`. No migration, no new IAM right expected (GetObject on capture-test/* is there).
 
+### The first edge run on an app recording: the link's clip failed, fixed in CV-TwoCamera (2026-12-13, twocam-68)
+
+cobwes1212c2 (camera_02): the ids and numbers were made, the viewer clip failed after 27 minutes. All three phones'
+`proxy.mp4` say 120 frames a second and run at 30 (one frame 10 ms late in the first second), and the packer trusted the
+label. Fixed there (1d5cd3b): the clock from the frames, a 60-frame trial cut before the long one, the ids saved before
+the clip (new step `ls`, named here in ecaa6aa). Not yet run on a box. To go on: no old box up, then "Add boxes". Run
+edge on camera_01 / camera_03 only once camera_02's clips are in.
+
 ### The MobileApp team's answers on the 12 Dec recordings (2026-12-13, for the join)
 
 - **Clocks**: no time check succeeded on any phone (our reading too). Each phone's wall clock kept to its own boot clock

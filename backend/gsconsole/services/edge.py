@@ -109,7 +109,8 @@ STEPS = {          # code -> (name, gpu?)
     "pc2": ("Cut the kit stretch of the second half", False), "pk": ("Kit groups and their sheet", False),
     "pu": ("Upload the plan and the groups", False), "k0": ("Fetch the kit stretches", False),
     "k1": ("Fit the kit table", False), "ku": ("Upload the kit table", False), "l0": ("Fetch the chunks", False),
-    "l1": ("Link the chunks", False), "l2": ("The viewer clip (all of it)", False), "lu": ("Upload the clip", False),
+    "l1": ("Link the chunks", False), "ls": ("Save the ids and the numbers", False),   # twocam-68
+    "l2": ("The viewer clip (all of it)", False), "lu": ("Upload the clip", False),
     "lv": ("A chunk's missing video piece, cut here", False),     # beside l1 (CV-TwoCamera twocam-37)
     # the viewer clip's parts (CV-TwoCamera twocam-29: runs/run_world.sh and the packer print them)
     "w1": ("Clip: the drawn world", False), "w2": ("Clip: the numbers on it", False),

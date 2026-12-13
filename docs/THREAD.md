@@ -947,6 +947,14 @@ label. Fixed there (1d5cd3b): the clock from the frames, a 60-frame trial cut be
 the clip (new step `ls`, named here in ecaa6aa). Not yet run on a box. To go on: no old box up, then "Add boxes". Run
 edge on camera_01 / camera_03 only once camera_02's clips are in.
 
+### The three phones of the 12 Dec match joined, a trial on the PC (2026-12-13; no Console code)
+
+- `D:\Gamescope\CV-TwoCamera\join\` (its HANDOFF twocam-72): both halves on one pitch map, one shirt per man, a top-down
+  page per half in `D:\Gamescope\EdgeClips\cobwes1212_join\h1|h2\index.html`. About 20 of 22 on the map at a moment.
+- What the Console would need to hand it: every camera's linked halves, each phone's `meta.json`, `calib_4k.mp4`, `proxy.mp4`,
+  the shared whistle, the team sheet with each keeper's shirt colour, and 5 or more pitch landmarks per camera (clicked by
+  hand here). Not designed, not built: the join as a run, the ball, events, the app's zip.
+
 ### camera_04 of the 12 Dec match is 1080p (2026-12-13, looked at; nothing built)
 
 `D:\\Gamescope\\Cobham_12_Dec\\20261212_135354.mp4` (11.4 GB, the phone's own camera app): 1920x1080, HEVC 10-bit HDR (HLG), 30 fps,

@@ -977,3 +977,73 @@ done after the three app cameras. The user: the rule against numbers on one or t
 - **camera_03 stays 3** (the session is right, its match.json says 4): the corner looking towards the trees, camera_04's
   place on 19 Sep. The fourth recording will be **camera_04**, probably the halfway line looking towards the trees (to be
   confirmed).
+
+## THE PHONE MATCH, END TO END, WITHIN ONE HOUR: THE DESIGN (13 Dec 2026, capture-7; the join and the delivery built, the rest not)
+
+The user: the last phone finishes uploading, the cloud starts by itself, both halves are in the app within an hour, run from the
+Console. It replaces capture-2's decisions 3, 4, 5, 7, 8 and 10 where they differ. **[U]** = the user said so; **[P]** = proposed
+to the user and not objected to, still theirs to change.
+
+### The run
+
+| | Step | By itself how | Held when |
+|---|---|---|---|
+| 1 | Start | `expectedCameras` phones say `finished`; else 30 minutes quiet with 2 or more complete phones [U: a trigger; P: the 30 minutes] | fewer than 2 phones |
+| 2 | Team sheet, fixtures | in `session.json`, from the app [U: the sheet is MANDATORY; P: typed in the app at set-up] | no sheet: held. No fixture: processed, delivery waits |
+| 3 | Find the halves | the line-up at the first kick-off, everybody leaving at half-time and at the end; one clock carries it to every phone [P] | not found: the Console's whistle marks, as today |
+| 4 | Every phone by itself | the edge chain, all pieces of all phones at once (CV-TwoCamera, unchanged) | a piece fails three times |
+| 5 | Shirt colours | each phone's colour groups to the team whose colour (session.json) they point to, how bright they are and how many wear them at once; officials = the rest; keepers by `goalkeeperColour` [U: by itself] | two kits too close, or a big group like neither |
+| 6 | Cameras on the pitch | 6 or more named pitch points per phone from the app, refined on the paint and on players two phones see (`join/make_rig.py`) [U: the points from the app] | the paint missed by more than a set distance |
+| 7 | One clock | the phones' clocks, then measured on players two phones see | |
+| 8 | Who is who across the phones | **THE NEW JOIN** (`CV-TwoCamera/join`) [U, 13 Dec: "The new one is way more accurate"], not CV's 9d / 9g / 9h | |
+| 9 | Ball | CV's ball chain on all phones (`join/ball.py`) | |
+| 10 | Possession, events, stats, the zip | CV's own code unchanged, through `join/deliver.py` | |
+| 11 | The videos | the phones' 720p cut to the half on one clock, so frame n is the same moment everywhere | |
+| 12 | The gate, then the app | all checks pass: each half goes to its own fixture by itself [U]. Not: held with the reason, one click ships it anyway [P] | see below |
+| 13 | Verify | after delivery; a correction makes the next version, as today | |
+
+THE GATE [P; the limits are to be set on 12 Dec]: the cameras on the paint; one player in two phones close together; named players at a
+moment; a hidden phone's wrong share; never more than 11 a side; the ball found; two halves of a plausible length.
+
+### Why the new join (measured 13 Dec; `D:\Gamescope\EdgeClips\cobwes1212_sidebyside`)
+
+The first half of 12 Dec, minutes 10 to 20, the same boxes, colours, reads, clock and camera places for both; main given the
+join's own cleaned-up ids:
+
+| | CV's 9d / 9g / 9h | The join |
+|---|---|---|
+| Named at a moment, of 22 | 13.4 | 19.3 |
+| Clear shirts: right / wrong / not named | 78.3 / 2.6 / 19.1 % | 98.7 / 1.0 / 0.3 % |
+| The laptop's time | 18 min | under 1 min |
+
+24 disagreements judged on the phones' 4K: the join right on 21, CV on 1, 2 mixed. The three join errors were one fault: two team-mates
+cross and the phone swaps them. Those three are fixed; over a whole half the fix is a small gain (CV-TwoCamera twocam-76).
+
+### Built, 13-14 Dec (CV-TwoCamera, twocam-76)
+
+The crossing fix and `join/deliver.py`: both halves of 12 Dec from the join to CV's zips on the PC in 4 to 5 minutes: 4-1, the five goals
+it found all real on the video. Weak: the ball is seen a third of the time, so possession, passes and scorers are thin until the mobile
+thread's ball detector comes. The join itself now takes about 4 minutes a half.
+
+### The hour (minutes after the last upload; mostly estimates, the first real run measures it)
+
+0-3 boxes; 3-25 every 5-minute piece of every phone at once (9 to 21 min each on cob1404) with the colours, the drift and the videos
+beside them; 25-31 each phone's half linked; 31-35 the cameras placed; 35-39 the join; 39-46 the ball; 46-50 events and zip; 50-55
+upload. About 55. Slack: a phone's pieces start when ITS upload is in. Three phones = 60 boxes' worth of the 64 AWS allows at
+once (4 vCPU each, 256 in all); four phones need the limit raised to 384 vCPU (the user's request to AWS).
+
+### Who starts it with nobody signed in [P]
+
+The Console runs on the user's PC on the user's own sign-in, so it cannot. A small starter in AWS watches `gamescope-capture-events`; on "ready" it
+starts one ordinary (no GPU) box for the match with its own limited rights; that box starts the GPU boxes, runs steps 5 to 12 and writes
+the status files the Console reads today. The Console shows it, can start, stop and re-run it, and releases a held match. `done`
+= delivered; a held match stays `running`, so the phones keep their 4K.
+
+### The order of the build, each tried on 12 Dec
+
+1. The join chosen. DONE. 2. CV's files from it. DONE. 3. Colours by themselves. 4. Halves by themselves. 5. Cameras from named points.
+6. The gate. 7. The videos. 8. All of it on AWS from one click in the Console, timed. 9. The starter, the trigger, the delivery to
+a test fixture.
+
+Asks out: `docs/ask_mobileapp_auto_trigger_fixtures.md` (trigger, a fixture per half, the sheet, the pitch points); the ball is
+`D:\Gamescope\CV-TwoCamera\docs\ASK_MOBILEAPP_BALL.md`.

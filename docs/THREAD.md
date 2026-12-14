@@ -1041,7 +1041,7 @@ the status files the Console reads today. The Console shows it, can start, stop 
 
 ### The order of the build, each tried on 12 Dec
 
-1. The join chosen. DONE. 2. CV's files from it. DONE. 3. Colours by themselves. DONE (twocam-77; the Console must send "shirts" in job.json, step 8). 4. Halves by themselves. 5. Cameras from named points.
+1. The join chosen. DONE. 2. CV's files from it. DONE. 3. Colours by themselves. DONE (twocam-77; the Console must send "shirts" in job.json, step 8). 4. Halves by themselves. DONE (twocam-78; the Console must leave out "marks_s" and send "others", step 8). 5. Cameras from named points.
 6. The gate. 7. The videos. 8. All of it on AWS from one click in the Console, timed. 9. The starter, the trigger, the delivery to
 a test fixture.
 

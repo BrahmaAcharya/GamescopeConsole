@@ -1021,7 +1021,7 @@ cross and the phone swaps them. Those three are fixed; over a whole half the fix
 
 ### Built, 13-14 Dec (CV-TwoCamera, twocam-76)
 
-The crossing fix and `join/deliver.py`: both halves of 12 Dec from the join to CV's zips on the PC in 4 to 5 minutes: 4-1, the five goals
+The crossing fix and `join/deliver.py`: both halves of 12 Dec from the join to CV's zips on the PC in 4 to 5 minutes: 4-1, the real score (the user), the five goals
 it found all real on the video. Weak: the ball is seen a third of the time, so possession, passes and scorers are thin until the mobile
 thread's ball detector comes. The join itself now takes about 4 minutes a half.
 
@@ -1041,7 +1041,7 @@ the status files the Console reads today. The Console shows it, can start, stop 
 
 ### The order of the build, each tried on 12 Dec
 
-1. The join chosen. DONE. 2. CV's files from it. DONE. 3. Colours by themselves. 4. Halves by themselves. 5. Cameras from named points.
+1. The join chosen. DONE. 2. CV's files from it. DONE. 3. Colours by themselves. DONE (twocam-77; the Console must send "shirts" in job.json, step 8). 4. Halves by themselves. 5. Cameras from named points.
 6. The gate. 7. The videos. 8. All of it on AWS from one click in the Console, timed. 9. The starter, the trigger, the delivery to
 a test fixture.
 

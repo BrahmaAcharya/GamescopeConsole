@@ -117,6 +117,7 @@ STEPS = {          # code -> (name, gpu?)
     "m0": ("Fetch every phone's halves", False), "place": ("The cameras placed on the pitch", False),
     "join_h1": ("The phones joined, first half", False), "join_h2": ("The phones joined, second half", False),
     "ball_h1": ("The ball, first half", False), "ball_h2": ("The ball, second half", False),
+    "hidden_h1": ("The names checked, first half", False), "hidden_h2": ("The names checked, second half", False),
     "videos": ("The videos of every phone", False), "app_files": ("Events, stats and the app's files", False),
     "gate": ("The checks before it may go", False), "mu": ("Upload the app's files", False),
     "lv": ("A chunk's missing video piece, cut here", False),     # beside l1 (CV-TwoCamera twocam-37)

@@ -1069,5 +1069,9 @@ two complete phones is confirmed; a copied match with nothing missing is started
 when the app has receipted every file the phones read "done". A match that waits or is held says why in `processing.json` and on the Phones page, and is never sent by itself. Boxes it starts run the
 code the last start by hand pushed. It works while somebody is signed in to the Console; that is the piece missing for "nobody clicks".
 
+**12 Dec from one job, on the laptop (the last unit's work, `join/match.py`; CV-TwoCamera twocam-79).** Nobody touched it: the gate says "may go", score 4-1 (2-0 at half-time), the same
+shirt within 2 m of the by-hand version on 99.8 % of moments in both halves. Seconds: cameras placed 487, joined 183 + 135, ball 322 + 405, names checked 448 + 415 (beside the ball), app's files 181,
+gate 13, videos 679 the first time. Side by side that is about 20 to 25 minutes for this last unit; what the per-phone units before it take on AWS is not measured for a whole match yet.
+
 Tests on moto: `tests/test_phones.py`, `tests/test_autopilot.py` (the last upload to both halves in the app). Not handled yet: a phone that recorded in two parts, extra time, a spot box
 lost in the last unit (it starts that unit again). Known before this and left: the operator policy lacks `ec2:DescribeAvailabilityZones` (`test_iam_policy` fails on it), three c19 tests fail on files no longer on the laptop.

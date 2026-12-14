@@ -51,6 +51,7 @@ def sync_receipts(s: Session, g: models.Game, hub: dict):
             it = have.get(name) or models.DeliveryItem(delivery_id=d.id, kind=kind, name=name)
             if name not in have:
                 s.add(it)
+                have[name] = it
             r = rec.get(f"{kind}:{name}")
             if r:
                 it.state, it.receipt, it.at = "confirmed", r, models.now()
@@ -105,6 +106,7 @@ class UploadIn(BaseModel):
     fixture_id: str
     fixture_title: str | None = None
     itype: str = "m6i.large"
+    push_code: bool = True
 
 
 @router.post("/api/games/{slug}/delivery/upload")
@@ -138,7 +140,8 @@ def upload(slug: str, body: UploadIn, cs=Depends(require_session), s: Session = 
         fail_audit("delivery.upload", cs, e, entity="game", entity_id=g.id, game_id=g.id)
         raise HTTPException(409, str(e)) from e
     try:
-        r = fleet.launch_deliver(env, sess, g.slug, mode="upload", fixture=fid, halves=body.half, itype=body.itype)
+        r = fleet.launch_deliver(env, sess, g.slug, mode="upload", fixture=fid, halves=body.half, itype=body.itype,
+                                 push=body.push_code)
     except (RuntimeError, ValueError) as e:
         fail_audit("delivery.upload", cs, e, entity="game", entity_id=g.id, game_id=g.id)
         raise HTTPException(400, boxes.explain(s, sess.client("ec2", region_name=env.region), e)) from e

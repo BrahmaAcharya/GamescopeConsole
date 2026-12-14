@@ -160,7 +160,7 @@ def test_an_event_a_ready_session_its_game_and_the_copy(signed_in):
         assert all(f.copied_at and f.copy_checksum.startswith("sha256:") for f in files)
         assert row.processing["state"] == "queued"
         stages = {x["key"]: x["state"] for x in journey.overview(s, g)["stages"]}
-        assert stages["source"] == stages["copy"] == "done" and stages["calibration"] == "todo"
+        assert stages["source"] == stages["copy"] == "done" and stages["process"] == "now"
     key = "matches/rivnor1312/source/camera_01/m_a/mosaic.mp4"                 # camera_01 = cameraNumber 1 = c1
     assert s3.get_object(Bucket=HUB, Key=key)["Body"].read() == b"c1/m_a/mosaic.mp4" * 3
     man = json.loads(s3.get_object(Bucket=HUB, Key="matches/rivnor1312/source/copy_manifest.json")["Body"].read())

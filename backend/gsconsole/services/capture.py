@@ -545,7 +545,7 @@ def copy_game(env_id: int, game_id: int, s3, *, chunk_mb: int = 256) -> str:
         r.progress = {**(r.progress or {}), "current": None}
         row = s.query(models.CaptureSession).filter_by(game_id=game_id).one_or_none()
         env = s.get(models.Environment, env_id)
-        if row is not None:
+        if row is not None and not row.test:
             try:
                 write_processing(s3, env, row, "queued", "Uploaded and checked; waiting for analysis")
             except Exception as e:     # noqa: BLE001 -- the copy stands; the next tick writes it
@@ -610,14 +610,15 @@ def restore(row: models.CaptureSession) -> None:
 
 
 def mark_ready(s: Session, env: models.Environment, row: models.CaptureSession, how: str, actor: str) -> models.Game:
-    """Confirm a probable session or process one now (the operator), then its game and copy."""
-    if row.test:
+    """Confirm a probable session or process one now (the operator), then its game and copy. `how` = "try_out": a test upload
+    made into a game all the same (capture-8), so that a filmed test can go through the whole pipeline; only ever by hand."""
+    if row.test and how != "try_out":
         raise ValueError("a test upload (capture-test/) is never processed")
     if row.deleted_at is not None:
         raise ValueError("this session was deleted from the Console: restore it first")
     if row.state != "ready":
         row.state, row.ready_how, row.ready_at, row.ready_by = "ready", how, models.now(), actor
-        row.detail = "confirmed by the operator" if how == "confirmed" else "processed now by the operator"
+        row.detail = {"confirmed": "confirmed by the operator", "try_out": "a test upload tried out by the operator"}.get(how, "processed now by the operator")
     return make_game(s, env, row, actor)
 
 

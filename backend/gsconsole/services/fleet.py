@@ -558,10 +558,14 @@ def launch_deliver(env, sess, match: str, *, mode="upload", fixture: str | None 
         raise BoxBusy("deliver", busy)
     s3 = sess.client("s3", region_name=env.region)
     pre = env.store_prefix.strip("/")
-    try:
-        s3.head_object(Bucket=env.bucket, Key=f"{pre}/{match}/plan.json")
-    except Exception as e:         # noqa: BLE001
-        raise RuntimeError(f"{match}/plan.json is not in the hub -- the game was never cut") from e
+    for k in ("plan.json", "delivery/delivery.json"):              # a cut game has the one, a phones match the other
+        try:
+            s3.head_object(Bucket=env.bucket, Key=f"{pre}/{match}/{k}")
+            break
+        except Exception as e:     # noqa: BLE001
+            no = e
+    else:
+        raise RuntimeError(f"{match}/plan.json is not in the hub -- the game was never cut") from no
     code = push_code(env, sess) if push else {"key": current_code(env, sess)}
     after = after_bash(env, match, "delivery", keep)
     ud = f"""#!/bin/bash

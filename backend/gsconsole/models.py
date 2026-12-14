@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, TypeDecorator, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, TypeDecorator, UniqueConstraint, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -86,6 +86,7 @@ class Environment(Base):
     capture_bucket: Mapped[str | None] = mapped_column(String(128))         # the phones' uploads (capture-2)
     capture_queue: Mapped[str | None] = mapped_column(String(300))          # its S3 events (session.json, manifest.json)
     capture_test: Mapped[bool] = mapped_column(Boolean, default=False)  # unused since capture-4: capture-test/ is always read
+    auto_phones: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())   # capture-9: services/autopilot.py
     checks: Mapped[dict | None] = mapped_column(JSONT)                      # last environment check result
     created_at: Mapped[dt.datetime] = TS(default=now)
     created_by: Mapped[str | None] = mapped_column(String(300))

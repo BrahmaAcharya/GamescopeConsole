@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { get, post } from "../lib/api";
+import { get, post, put } from "../lib/api";
 import { ago, bytes, clock } from "../lib/format";
 import { Shell } from "../components/Shell";
 import { Card, Confirm, Empty, ErrorNote, Loading, Pill, useToast } from "../components/ui";
@@ -69,7 +69,7 @@ function Download({ x, busy, onStop, onAgain }: { x: any; busy: boolean; onStop:
 function Session({ x }: { x: any }) {
   const qc = useQueryClient();
   const say = useToast();
-  const [ask, setAsk] = useState<"" | "confirmed" | "process_now" | "delete" | "download">("");
+  const [ask, setAsk] = useState<"" | "confirmed" | "process_now" | "try_out" | "delete" | "download">("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
   const [edge, setEdge] = useState<{ c: any; r: any } | null>(null);
@@ -116,6 +116,7 @@ function Session({ x }: { x: any }) {
           : <>
             {!x.test && x.state === "probable" && <button className="btn" onClick={() => setAsk("confirmed")}>Confirm it is complete</button>}
             {!x.test && <button className={`btn ${x.state === "probable" ? "quiet" : ""}`} onClick={() => setAsk("process_now")}>Process now</button>}
+            {x.test && <button className="btn" onClick={() => setAsk("try_out")}>Try it as a match</button>}
             <button className="btn quiet" onClick={() => setAsk("delete")}>Delete</button>
           </>}
         {!gone && !(x.download?.state === "running" && x.downloading) &&
@@ -140,9 +141,10 @@ function Session({ x }: { x: any }) {
         onClose={() => setAsk("")} onConfirm={() => act("delete", {}, () => "Session deleted from the Console")}>
         <p>The session leaves this page and the Console stops reading it{x.test ? "" : "; it will not be processed"}. Its files in the capture bucket are not touched. “Show deleted” brings it back.</p>
       </Confirm>
-      : ask && <Confirm title={ask === "confirmed" ? "Confirm the session is complete" : "Process this session now"}
-        confirm={ask === "confirmed" ? "Confirm" : "Process now"} busy={busy} onClose={() => setAsk("")} onConfirm={() => go(ask)}>
+      : ask && <Confirm title={ask === "confirmed" ? "Confirm the session is complete" : ask === "try_out" ? "Try this test upload as a match" : "Process this session now"}
+        confirm={ask === "confirmed" ? "Confirm" : ask === "try_out" ? "Make the game" : "Process now"} busy={busy} onClose={() => setAsk("")} onConfirm={() => go(ask)}>
         <p>The game is made from the recordings uploaded so far, and they are copied into the hub. A camera that uploads later is not part of it.</p>
+        {ask === "try_out" && <p className="muted small">No box starts until you start it on the game's Process tab. Nothing goes to the club app, and the phones are told nothing.</p>}
       </Confirm>}
     </Card>
   );
@@ -164,6 +166,14 @@ export default function PhonesPage() {
       say("The bucket and its queue read", "ok");
     } catch (e) { setErr(e); } finally { setBusy(false); }
   }
+  async function auto(on: boolean) {
+    setBusy(true); setErr(null);
+    try {
+      await put("/api/capture/auto", { on });
+      await qc.invalidateQueries({ queryKey: ["capture"] });
+      say(on ? "Complete matches now start by themselves" : "Matches wait for your click again", "ok");
+    } catch (e) { setErr(e); } finally { setBusy(false); }
+  }
   const d = q.data;
   const all: any[] = d?.sessions ?? [];
   const gone = all.filter((x) => x.deleted_at).length;
@@ -172,6 +182,10 @@ export default function PhonesPage() {
   return (
     <Shell title={<b>Phones</b>} crumbs={<span>Full games uploaded by the capture app</span>}
       tools={d?.configured ? <button className="btn quiet" onClick={look} disabled={busy}>{busy ? "Looking…" : "Look now"}</button> : null}>
+      {d?.configured && <label className="check small" style={{ marginBottom: 12 }}>
+        <input type="checkbox" checked={d.environments.some((e: any) => e.auto)} disabled={busy} onChange={(e) => auto(e.target.checked)} /> Process
+        and deliver complete matches by themselves. A match without a team sheet waits, and a match our checks hold is never sent.
+      </label>}
       <ErrorNote error={err || q.error} />
       {q.isLoading ? <Loading /> : !d?.configured ?
         <Empty title="No capture bucket yet">Name the phones' bucket and its queue in <Link to="/settings">Settings</Link>.</Empty>
@@ -181,8 +195,9 @@ export default function PhonesPage() {
           {tests.length > 0 && <>
             <h3 className="eyebrow" style={{ marginTop: 24 }}>Test uploads (capture-test/)</h3>
             <div className="note warn small" style={{ marginBottom: 12 }}>
-              For testing only: these are shown so you can see how the capture app is doing. They are <b>never processed as a
-              match</b>; only Run edge, on one recording at a time, copies that camera's record. Read every 5 minutes (Look now reads them at once).
+              For testing only: these are shown so you can see how the capture app is doing. They are <b>never
+              processed or delivered by themselves</b>. Try it as a match runs one through the whole pipeline by hand; Run edge
+              copies one camera's record. Read every 5 minutes (Look now reads them at once).
             </div>
             {tests.map((x: any) => <Session key={x.id} x={x} />)}
           </>}

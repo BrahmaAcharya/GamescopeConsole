@@ -978,7 +978,7 @@ done after the three app cameras. The user: the rule against numbers on one or t
   place on 19 Sep. The fourth recording will be **camera_04**, probably the halfway line looking towards the trees (to be
   confirmed).
 
-## THE PHONE MATCH, END TO END, WITHIN ONE HOUR: THE DESIGN (13 Dec 2026, capture-7; the join and the delivery built, the rest not)
+## THE PHONE MATCH, END TO END, WITHIN ONE HOUR: THE DESIGN (13 Dec 2026, capture-7; built 14 Dec, not yet run on AWS)
 
 The user: the last phone finishes uploading, the cloud starts by itself, both halves are in the app within an hour, run from the
 Console. It replaces capture-2's decisions 3, 4, 5, 7, 8 and 10 where they differ. **[U]** = the user said so; **[P]** = proposed
@@ -1041,9 +1041,33 @@ the status files the Console reads today. The Console shows it, can start, stop 
 
 ### The order of the build, each tried on 12 Dec
 
-1. The join chosen. DONE. 2. CV's files from it. DONE. 3. Colours by themselves. DONE (twocam-77; the Console must send "shirts" in job.json, step 8). 4. Halves by themselves. DONE (twocam-78; the Console must leave out "marks_s" and send "others", step 8). 5. Cameras from named points.
-6. The gate. 7. The videos. 8. All of it on AWS from one click in the Console, timed. 9. The starter, the trigger, the delivery to
-a test fixture.
+1. The join chosen. DONE. 2. CV's files from it. DONE. 3. Colours by themselves. DONE (twocam-77). 4. Halves by themselves. DONE
+(twocam-78). 5. Cameras from named points. DONE (twocam-79). 6. The gate. DONE. 7. The videos. DONE. 8. All of it on AWS from one click in the
+Console: BUILT, NOT YET RUN ON AWS (below). 9. Start and delivery by themselves: BUILT while a Console is signed in, off until switched on; with nobody
+signed in: not built (it needs a small machine of its own in AWS, the user's decision).
 
 Asks out: `docs/ask_mobileapp_auto_trigger_fixtures.md` (trigger, a fixture per half, the sheet, the pitch points); the ball is
 `D:\Gamescope\CV-TwoCamera\docs\ASK_MOBILEAPP_BALL.md`.
+
+## THE PHONE MATCH FROM ONE CLICK, AND BY ITSELF (14 Dec 2026, capture-8 and capture-9; built, not yet run on AWS)
+
+The user: "Continue building the pending stuff mate. Yes, the request has been sent to the mobile thread. They are building it as we speak. Also, I
+believe the camera clock upload was missing. That is being worked on as well". Both asks went out on 14 Dec.
+
+**One click (capture-8).** A phones game has a Process tab (`PhoneMatch.tsx`, `api/phones.py`, `services/phones.py`). It says what the app did not send
+(a team sheet, a shirt colour, a goalkeeper's colour, a phone's pitch points), and Start is grey until nothing is missing. What is missing can be given there as one JSON
+file in the app's own words (`<m>/edge/extras.json`; its "points" = `{"camera_01": <pitch_points.json>}`). Start writes `<m>/edge/match.json` and launches boxes with CV-TwoCamera's
+worker in mode "match": every phone's halves, kits and pieces, then one last unit that places the cameras, joins, finds the ball, cuts the videos, writes the app's files
+and runs the gate. One table of units for all phones; then the result: "May go to the app", or "Held" with the reasons, and the files.
+The files lie where the GoPro games' lie (`<m>/delivery/zips`, `<m>/delivery/proxies`, `delivery.json` with `"source": "phones"`), so the Ship tab works as it is: one fixture per half.
+
+**A test upload as a match.** `capture-test/` is still never processed by itself; "Try it as a match" on the Phones page makes a game from one by hand.
+For 12 Dec the missing part is ready: `D:\Gamescope\EdgeClips\auto1212\extras_12dec.json` (both sheets, the points read off the stills).
+
+**By itself (capture-9, `services/autopilot.py`).** A switch on the Phones page, off until turned on. It calls the same routes as the buttons: a session quiet for 30 minutes with
+two complete phones is confirmed; a copied match with nothing missing is started; a match the gate lets go is uploaded, each half to its own fixture, one after the other;
+when the app has receipted every file the phones read "done". A match that waits or is held says why in `processing.json` and on the Phones page, and is never sent by itself. Boxes it starts run the
+code the last start by hand pushed. It works while somebody is signed in to the Console; that is the piece missing for "nobody clicks".
+
+Tests on moto: `tests/test_phones.py`, `tests/test_autopilot.py` (the last upload to both halves in the app). Not handled yet: a phone that recorded in two parts, extra time, a spot box
+lost in the last unit (it starts that unit again). Known before this and left: the operator policy lacks `ec2:DescribeAvailabilityZones` (`test_iam_policy` fails on it), three c19 tests fail on files no longer on the laptop.

@@ -24,7 +24,7 @@ def _live():
     """the runs the sync reads: planned or running -- and an edge process run marked failed with no end time (twocam-26:
     one unit set aside used to fail the whole run while its boxes worked on; its next sync sets it running again)"""
     return or_(models.Run.state.in_(ACTIVE),
-               and_(models.Run.kind == "edge_proc", models.Run.state == "failed", models.Run.ended_at.is_(None)))
+               and_(models.Run.kind.in_(("edge_proc", "phones_proc")), models.Run.state == "failed", models.Run.ended_at.is_(None)))
 
 
 LOST_AFTER_S = 180   # a box beats every 60 s; the worker's own DUP_S (150 s) calls the owner dead before this
@@ -305,7 +305,7 @@ def sync_game(s: Session, game: models.Game, sess, *, force_logs: bool = False) 
         if run.kind in ("process", "rerun"):
             ids = [u.instance_id for u in s.query(models.Unit).filter_by(run_id=run.id, state="running")]
             out[run.id] = sync_process(s, game, run, store, markets=instance_markets(ec2, ids), force_logs=force_logs)
-        elif run.kind in ("edge_prep", "edge_proc"):             # an edge record (CV-TwoCamera's worker)
+        elif run.kind in ("edge_prep", "edge_proc", "phones_proc"):      # an edge record (CV-TwoCamera's worker)
             from . import edge
             out[run.id] = edge.sync_edge(s, game, run, store, force_logs=force_logs, ec2=ec2)
         elif run.kind in LOG_KEYS:
@@ -398,3 +398,9 @@ def tick():
             except Exception as e:     # noqa: BLE001
                 s.rollback()
                 log.warning("the phones' uploads of %s: %s", env.name, e)
+            from . import autopilot                              # ... and their matches by themselves (capture-9)
+            try:
+                autopilot.tick(s, env, cs)
+            except Exception as e:     # noqa: BLE001
+                s.rollback()
+                log.warning("the autopilot of %s: %s", env.name, e)

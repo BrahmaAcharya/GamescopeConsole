@@ -150,13 +150,12 @@ def overview_of(snap: snap_mod.Snapshot, game: snap_mod.Row) -> dict:
     return _legacy_overview(snap, game)
 
 
-PHONE_STAGES = [("source", "Footage"), ("copy", "Copy"), ("calibration", "Calibration"), ("marks", "Whistles"),
-                ("kit", "Kit"), ("process", "Process"), ("join", "Join")]
+PHONE_STAGES = [("source", "Footage"), ("copy", "Copy"), ("process", "Process")]
 
 
 def _phones_overview(snap: snap_mod.Snapshot, game) -> dict:
-    """A full game from 2 to 4 phones (capture-2, services/capture.py): the session and its copy into the hub; the
-    stages after the copy are not built yet."""
+    """A full game from 2 to 4 phones (capture-2, services/capture.py): the session, its copy into the hub, and everything after it
+    from one click (capture-8, services/phones.py)."""
     src = snap.source_of(game)
     copies = [r for r in snap.runs(game) if r.kind == "capture_copy"]
     st: dict[str, dict] = {}
@@ -174,8 +173,13 @@ def _phones_overview(snap: snap_mod.Snapshot, game) -> dict:
         put("copy", "now", f"{c.p_files_done or 0} of {c.p_files or '?'} files")
     else:
         put("copy", "now" if c else "todo", "starting" if c else "after the session is ready")
-    for key in ("calibration", "marks", "kit", "process", "join"):
-        put(key, "todo", "not built yet")
+    p = next((r for r in reversed(snap.runs(game)) if r.kind == "phones_proc"), None)
+    if p is None:
+        put("process", "now" if c and c.state == "done" else "todo", "start the boxes")
+    elif p.state == "done":
+        put("process", "done", "every phone, then the match -- its checks on the Process tab")
+    else:
+        put("process", "warn" if p.state == "failed" else "now", f"{p.p_done or 0} of {p.p_units or '?'} units")
     return _finish(st, PHONE_STAGES)
 
 

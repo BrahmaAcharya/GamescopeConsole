@@ -23,6 +23,7 @@ import Events from "./game/Events";
 import Players from "./game/Players";
 import EdgeKit from "./game/EdgeKit";
 import EdgeProcess from "./game/EdgeProcess";
+import PhoneMatch from "./game/PhoneMatch";
 import PhoneFootage from "./game/PhoneFootage";
 
 // Three shapes (the 5 Oct design): a GAME holds footage, calibration, kit colours and its runs; a RUN (sample, full
@@ -107,11 +108,13 @@ export default function GamePage() {
       <Shell title={title} crumbs={<><Link to="/">Games</Link><span>/</span><span className="mono">{g.slug}</span>
         <span>·</span><span>full game, phones</span>{g.venue && <><span>·</span><span>{g.venue}</span></>}</>}>
         <Journey game={g} />
-        <Tabs g={g} tabs={[["source", "Footage"], ["activity", "Activity"]]} />
+        <Tabs g={g} tabs={[["source", "Footage"], ["process", "Process"], ["ship", "Ship"], ["activity", "Activity"]]} />
         <Routes>
           <Route index element={<Navigate to={`/games/${g.slug}/source`} replace />} />
           <Route path="source" element={<PhoneFootage game={g} />} />
           <Route path="copy" element={<PhoneFootage game={g} />} />
+          <Route path="process" element={<PhoneMatch game={g} />} />
+          <Route path="ship" element={<Ship game={g} />} />
           <Route path="activity" element={<GameActivity game={g} />} />
           <Route path="*" element={<Navigate to={`/games/${g.slug}/source`} replace />} />
         </Routes>

@@ -36,7 +36,8 @@ def sessions(_=Depends(require_session), s: Session = Depends(get_db)):
         edges = rows.setdefault(r.id, (r, slug, {}))[2]
         if pre:
             edges[pre[len(r.prefix):].strip("/")] = eslug
-    envs = [{"id": e.id, "name": e.name, "bucket": e.capture_bucket, "queue": e.capture_queue, "test": e.capture_test}
+    envs = [{"id": e.id, "name": e.name, "bucket": e.capture_bucket, "queue": e.capture_queue, "test": e.capture_test,
+             "auto": e.auto_phones}
             for e in s.query(models.Environment).order_by(models.Environment.id)]
     return {"sessions": [capture.view(*x) for x in rows.values()], "environments": envs,
             "configured": any(e["bucket"] for e in envs)}
@@ -50,21 +51,36 @@ def one_session(sid: int, _=Depends(require_session), s: Session = Depends(get_d
     return _views(s, [row])[0]
 
 
+class AutoIn(BaseModel):
+    on: bool
+
+
+@router.put("/api/capture/auto")
+def auto(body: AutoIn, cs=Depends(require_session), s: Session = Depends(get_db)):
+    """phone matches by themselves, on or off (capture-9, services/autopilot.py)"""
+    env = environment_for(s, cs.environment_id)
+    env.auto_phones = body.on
+    audit(s, cs, "capture.auto", entity="environment", entity_id=env.id, details={"on": body.on})
+    return {"auto": env.auto_phones}
+
+
 class ReadyIn(BaseModel):
-    how: str = "confirmed"            # confirmed (a probable session) | process_now (any session)
+    how: str = "confirmed"            # confirmed (a probable session) | process_now (any session) | try_out (a test upload)
 
 
 @router.post("/api/capture/sessions/{sid}/ready")
 def ready(sid: int, body: ReadyIn, cs=Depends(require_session), s: Session = Depends(get_db)):
-    if body.how not in ("confirmed", "process_now"):
-        raise HTTPException(400, "how is confirmed or process_now")
+    if body.how not in ("confirmed", "process_now", "try_out"):
+        raise HTTPException(400, "how is confirmed, process_now or try_out")
     row = s.get(models.CaptureSession, sid)
     if row is None:
         raise HTTPException(404, "no such session")
     if row.game_id:
         raise HTTPException(409, "this session has its game already")
-    if row.test:
+    if row.test and body.how != "try_out":
         raise HTTPException(409, "a test upload (capture-test/) is only shown; it is never processed")
+    if body.how == "try_out" and not row.test:
+        raise HTTPException(409, "only a test upload is tried out; use Process now")
     if row.deleted_at is not None:
         raise HTTPException(409, "this session was deleted from the Console: restore it first")
     if body.how == "confirmed" and row.state != "probable":
@@ -74,7 +90,8 @@ def ready(sid: int, body: ReadyIn, cs=Depends(require_session), s: Session = Dep
         g = capture.mark_ready(s, env, row, body.how, cs.identity.arn)
         s3 = cs.aws(env.region).client("s3", region_name=env.region)
         try:
-            capture.write_processing(s3, env, row, "waiting", "Uploaded; being copied for analysis")
+            if not row.test:
+                capture.write_processing(s3, env, row, "waiting", "Uploaded; being copied for analysis")
         except Exception as e:     # noqa: BLE001 -- the game stands; the copy still runs
             row.error = f"processing.json: {e}"[:2000]
     except ValueError as e:

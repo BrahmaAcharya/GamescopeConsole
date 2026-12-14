@@ -55,8 +55,8 @@ export default function PhoneFootage({ game }: { game: any }) {
       {edge ? <Card title="What comes next">
         <p className="small muted">Read the four whistles off this camera's proxy.mp4 (Download on the Phones page puts it on the laptop), then the kit groups and the boxes.</p>
         <div className="row"><Link className={`btn ${c?.state === "done" ? "" : "quiet"}`} to={`/games/${game.slug}/marks`}>Next: the whistles</Link></div>
-      </Card> : <Card title="What comes next" hint="not built yet">
-        <p className="small muted">Calibration from each phone's 4K clip, the whistles, kit colours matched between the cameras, each camera's edge chain and the join.</p>
+      </Card> : <Card title="What comes next">
+        <div className="row"><Link className={`btn ${c?.state === "done" ? "" : "quiet"}`} to={`/games/${game.slug}/process`}>Next: process the match</Link></div>
       </Card>}
     </>
   );

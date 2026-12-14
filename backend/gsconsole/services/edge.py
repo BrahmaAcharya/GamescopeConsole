@@ -111,6 +111,14 @@ STEPS = {          # code -> (name, gpu?)
     "k1": ("Fit the kit table", False), "ku": ("Upload the kit table", False), "l0": ("Fetch the chunks", False),
     "l1": ("Link the chunks", False), "ls": ("Save the ids and the numbers", False),   # twocam-68
     "l2": ("The viewer clip (all of it)", False), "lu": ("Upload the clip", False),
+    # a match of several phones (twocam-79)
+    "p0": ("The halves found from the running", False), "pn": ("The kits named from the app's colours", False),
+    "c0": ("Fetch the phone's overview", False), "c1": ("How the phone moved", False), "cu": ("Upload it", False),
+    "m0": ("Fetch every phone's halves", False), "place": ("The cameras placed on the pitch", False),
+    "join_h1": ("The phones joined, first half", False), "join_h2": ("The phones joined, second half", False),
+    "ball_h1": ("The ball, first half", False), "ball_h2": ("The ball, second half", False),
+    "videos": ("The videos of every phone", False), "app_files": ("Events, stats and the app's files", False),
+    "gate": ("The checks before it may go", False), "mu": ("Upload the app's files", False),
     "lv": ("A chunk's missing video piece, cut here", False),     # beside l1 (CV-TwoCamera twocam-37)
     # the viewer clip's parts (CV-TwoCamera twocam-29: runs/run_world.sh and the packer print them)
     "w1": ("Clip: the drawn world", False), "w2": ("Clip: the numbers on it", False),
@@ -354,8 +362,8 @@ def launch(env, sess, match: str, mode: str, boxes: int = 1, types: list[str] | 
     each running CV-TwoCamera's boot.sh with `slots` units at once; they shut down (and so terminate) when the worker
     leaves. Placed by place_boxes over `types` (in order) and every zone that sells them: `on_demand` boxes
     on-demand (all of them when None), the rest spot."""
-    if mode not in ("prep", "process"):
-        raise ValueError("mode is prep or process")
+    if mode not in ("prep", "process", "match"):
+        raise ValueError("mode is prep, process or match")
     if not env.worker_role:
         raise RuntimeError("no worker role in the environment -- run the environment check")
     types = list(types or (PREP_TYPES[:1] if mode == "prep" else PROCESS_TYPES[:1]))
@@ -456,10 +464,14 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
     that fails its self-test leaves before writing any status: cloud/boot.sh puts its log in <m>/boxes/<id>.log)."""
     from .sync import _upsert_steps
     m, mode = run.match, ("prep" if run.kind == "edge_prep" else "process")
-    plan = _json(store, f"{m}/edge/plan.json")
-    if plan and plan != game.plan:
-        game.plan = plan
-    us = units_of(plan, mode)
+    if run.kind == "phones_proc":                         # a match of several phones: every phone's units + the last one
+        from . import phones
+        plan, us = None, phones.units(store, m)
+    else:
+        plan = _json(store, f"{m}/edge/plan.json")
+        if plan and plan != game.plan:
+            game.plan = plan
+        us = units_of(plan, mode)
     rounds = relink_rounds(store, m) if mode == "process" else []      # a re-link round's links (twocam-51)
     rows = {u.uid: u for u in s.query(models.Unit).filter_by(run_id=run.id)}
     counts = {"done": 0, "running": 0, "lost": 0, "failed": 0, "parked": 0, "waiting": 0}
@@ -472,9 +484,13 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
                               state="waiting")
             s.add(row)
             s.flush()
-        st = _json(store, f"{m}/units/{u['uid']}/status.json") or {}
+        key = u.get("key") or f"{m}/units/{u['uid']}"
+        if "key" in u and row.state == "done" and not force_logs:       # many units: what is done is not read again
+            counts["done"] += 1
+            continue
+        st = _json(store, f"{key}/status.json") or {}
         r = unit_round(rounds, u["uid"])
-        done = store.exists(f"{m}/units/{u['uid']}/" + ("done.json" if r <= 1 else f"done-r{r}.json"))
+        done = store.exists(f"{key}/" + ("done.json" if r <= 1 else f"done-r{r}.json"))
         state = "done" if done else (st.get("state") or "waiting")
         if not done and int(st.get("round", 1)) < r:      # the status is an earlier round's: this round waits
             state = "waiting"
@@ -482,7 +498,7 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
         if state == "running" and hb is not None and (models.now() - hb).total_seconds() > STALE_S:
             state = "lost"           # its box stopped beating (killed, reclaimed): free for the next box after 10 min
         # failed tries under the unit's current code (the worker's own count: a fix pushed with new boxes starts afresh)
-        fails = sum(1 for k in store.list(f"{m}/units/{u['uid']}/failed/")
+        fails = sum(1 for k in store.list(f"{key}/failed/")
                     if ((_json(store, k) or {}).get("code") or "") == (st.get("code") or "")) if state == "failed" else 0
         changed = state != row.state
         row.state = state
@@ -496,7 +512,7 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
         row.code_key = st.get("code") or row.code_key
         row.error = st.get("error") or None
         if state in ("running",) or changed or force_logs:
-            text = (store.get_bytes(f"{m}/units/{u['uid']}/log.txt") or b"").decode("utf-8", "replace")
+            text = (store.get_bytes(f"{key}/log.txt") or b"").decode("utf-8", "replace")
             if text:
                 _upsert_steps(s, row, steplog.parse(text), None)
                 row.log_tail = steplog.tail(text, 40)
@@ -509,6 +525,8 @@ def sync_edge(s: Session, game, run, store, *, force_logs: bool = False, ec2=Non
             steps_now[u["uid"]] = row.current_step
     n = len(us)
     run.progress = {"units": n, **counts, "steps": steps_now, "plan": bool(plan)}
+    if run.kind == "phones_proc" and counts["done"] == n and (res := phones.result(store, m)):
+        run.progress["result"] = {k: res.get(k) for k in ("ok", "held", "look_at", "seconds", "files")}
     ids = list((run.params or {}).get("instances") or [])
     states = box_states(ec2, ids) if not (n and counts["done"] == n) else {}
     if states:
